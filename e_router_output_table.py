@@ -26,12 +26,12 @@ class OutputData(BaseModel):
     output_number : float = Field(...,gt=0)
     output_count : int = Field(...,gt=0)
     driver_id : Optional[int] = Field(None,gt=0)
-    note : Optional[str] = Field(None,min_length=2)
+    note : Optional[str] = Field(default='')
 
 class PatchOutputData(BaseModel):
     output_count : Optional[int] = not Field(None,gt=0)
     driver_id : Optional[int] = Field(None,gt=0)
-    note : Optional[str] = Field(None,min_length=2)
+    note : Optional[str] = Field(default='')
 
 
 @output_router.get("/")

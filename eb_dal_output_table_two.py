@@ -30,7 +30,7 @@ def create_output_table_two() -> None:
             store_count INTEGER DEFAULT 0,
             driver_id INTEGER DEFAULT null,
             driver_name TEXT DEFAULT null,
-            note TEXT DEFAULT null,
+            note TEXT DEFAULT '',
 
             FOREIGN KEY (driver_id)
             REFERENCES drivers (driver_id)
@@ -97,7 +97,7 @@ def insert_row_output_two(store_number:float, store_count:int, driver_id ,note) 
     except sqlite3.IntegrityError as e:
         print(str(e))
         return 3
-print(insert_row_output_two(1,2,None ,None))
+
 def patch_output_row_two(store_number,store_count,driver_id,note) -> int | Dict[str,Any] | None:
     if all(not x for x in [store_count,driver_id,note]):
         print('store_number must be provided and with him driver_id')

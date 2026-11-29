@@ -26,12 +26,12 @@ class OutputDataTwo(BaseModel):
     output_number : float = Field(...,gt=0)
     output_count : int = Field(...,gt=0)
     driver_id : Optional[int] = Field(None,gt=0)
-    note : Optional[str] = Field(None,min_length=2)
+    note : Optional[str] = Field(default='')
 
 class PatchOutputDataTwo(BaseModel):
     output_count : Optional[int] = Field(None,gt=0)
     driver_id : Optional[int] = Field(None,gt=0)
-    note : Optional[str] = Field(None,min_length=2)
+    note : Optional[str] = Field(default='')
 
 class UpdateOutputDataId(BaseModel):
     output_driver_id : int = Field(...,gt=0)

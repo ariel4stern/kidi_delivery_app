@@ -58,7 +58,7 @@ def counting_confirmation(dataframe: pd.DataFrame):
 
         patched_row = update_output_count_driver_null(st_number=store_number,
                                                       count=store_count,
-                                                      note=note)
+                                                      note=note if note is not None else '')
 
         if patched_row is None:
             print(f"Not such store number: {store_number}")
@@ -100,7 +100,7 @@ def approve_driver_count(d_id:int ,count:int ,point:float) -> bool | None :
         data_output_unuse = OutputDataTwo(output_number=point,
                                             output_count=count - poss_cartoons,
                                             driver_id=None,
-                                            note=None)
+                                            note='')
 
         insert_new_output_two_row(data_output_unuse)
 
@@ -127,7 +127,7 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
     for i in unfilled_df.index:
         store_number = int(unfilled_df.loc[i,'store_numbers'])
         store_count = int(unfilled_df.loc[i,'cartoons_count'])
-        note = str(unfilled_df.loc[i,'note'])
+        note = unfilled_df.loc[i,'note']
 
         point = get_dist_point(today, store_number)
         if point is None or point['driver_id'] is None:
@@ -151,7 +151,7 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
         patched_row = patch_output_data(output_number=store_number,
                                         output_data=PatchOutputData(output_count=store_count,
                                                                     driver_id=driver_id,
-                                                                    note=note))['updated_row']
+                                                                    note=note if note else ''))['updated_row']
 
         up = update_driver_count(d_id=driver_id, d_cartoons_count=store_count)
         if not up:
@@ -183,7 +183,9 @@ def merged_output_tables():
     combined = pd.concat([d for d in (data1, data2) if not d.empty], ignore_index=True)
     if combined.empty:
         return combined
-    return combined.sort_values(by=['store_number', 'source'], kind='stable').reset_index(drop=True)
+
+    return combined.sort_values(by=['store_number', 'source'], kind='stable').reset_index(drop=True).fillna('')
+
 def export_excel():
     if not REPORTS_DIR_PATH.exists():
         REPORTS_DIR_PATH.mkdir()
@@ -197,14 +199,14 @@ def export_excel():
     dataframe = merged_output_tables()
     print(dataframe)
     dataframe = dataframe.sort_values(by=['driver_name','store_count'],na_position='last',ignore_index=True)
-
+    dataframe.insert(2, 'store_name', '')
     for i in range(len(dataframe)):
         dataframe.loc[i, 'driver_name'] = driver_name_to_hebrow(str(dataframe.loc[i, 'driver_name']))
         dataframe.loc[i,'store_name'] = str(get_store(int(dataframe.loc[i, 'store_number']))['store_name']).replace('_', ' ')
 
     dataframe = dataframe.drop(columns=['source','driver_id'])
 
-    dataframe.to_excel(base_file_path, index=False)
+    dataframe.to_excel(base_file_path, index=False,na_rep='')
     return base_file_path
 
 def insert_to_output_two_all_null() -> int | None :
@@ -228,7 +230,7 @@ def insert_to_output_two_all_null() -> int | None :
         if get_row_output_two(st_number) is not None:   # already there (e.g. confirm pressed twice)
             continue
 
-        result = insert_row_output_two(store_number=st_number, store_count=count, driver_id=None)
+        result = insert_row_output_two(store_number=st_number, store_count=count, driver_id=None,note=None)
         if isinstance(result, dict):
             inserted += 1
         else:
@@ -247,12 +249,12 @@ def driver_name_to_hebrow(name:str)->str:
     return name
 
 
-df_dict ={'store_numbers': [3,23,30,31],
-          'cartoons_count': [120,54,12,72],
-          'driver_id': [None,None,None,None],
-          'driver_name': [None,None,None,None]}
-
-df = pd.DataFrame(df_dict)
+# df_dict ={'store_numbers': [3,23,30,31],
+#           'cartoons_count': [120,54,12,72],
+#           'driver_id': [None,None,None,None],
+#           'driver_name': [None,None,None,None]}
+#
+# df = pd.DataFrame(df_dict)
 
 # print(first_allocation_division_distribution_points(df))
 # print(get_dist_point(get_current_day(),3))

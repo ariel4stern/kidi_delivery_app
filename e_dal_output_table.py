@@ -43,7 +43,7 @@ def create_output_table() -> None :
         store_count INTEGER DEFAULT 0,
         driver_id INTEGER DEFAULT null,
         driver_name TEXT DEFAULT null,
-        note TEXT DEFAULT null,
+        note TEXT DEFAULT '',
 
         FOREIGN KEY (driver_id)
         REFERENCES drivers (driver_id)
@@ -119,8 +119,8 @@ def insert_row_output(store_number:float, store_count:int, driver_id ,note) -> D
             return None
     return get_row_output(store_number)
 
-def patch_output_row(store_number,store_count,driver_id,note=None) -> int | Dict[str,Any] | None:
-    if all(x is None for x in [store_count,driver_id,note]):
+def patch_output_row(store_number,store_count,driver_id,note='') -> int | Dict[str,Any] | None:
+    if all(not x for x in [store_count,driver_id,note]):
         print('store_number must be provided and with him driver_id')
         return 0
 
@@ -181,7 +181,7 @@ def update_output_number(st_number:float,count:int,d_id:int) -> Dict[str,Any] | 
             return None
 
     return get_row_output(st_number)
-def update_output_count_driver_null(st_number:float,count:int,note=None) -> Dict[str,Any] | None:
+def update_output_count_driver_null(st_number:float,count:int,note='') -> Dict[str,Any] | None:
     query = '''
     UPDATE output_data SET
         store_count  = ?,
