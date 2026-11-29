@@ -6,7 +6,7 @@ async function api(u,body,method){
   const r=await fetch(u,o);let d={};try{d=await r.json()}catch(e){}
   if(!r.ok||d.ok===false){let t=d.detail;if(t&&typeof t!=='string')t=JSON.stringify(t);throw new Error(t||r.statusText)}
   return d}
-function say(el,t,ok){el.className='msg '+(ok?'ok':'err');el.textContent=t;el.hidden=false}
+function say(el,t,ok){el.className='msg '+(ok?'ok':'err');el.textContent=t;el.hidden=false;if(el.scrollIntoView)el.scrollIntoView({block:'nearest'})}
 const cell=v=>v&&typeof v==='object'?JSON.stringify(v):v;
 function table(rows){if(!rows||!rows.length)return'<p>No rows.</p>';const k=Object.keys(rows[0]);
   return'<div class="tw"><table><tr>'+k.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr>'+
@@ -91,7 +91,9 @@ async function initPatch2(){                         /* unique function: patch_o
   const specs=(await api('/api/manage/registry/tab3')).eb_router_output_table_two.patch_output_two_data,pop=$('#p2Pop');
   const draw=bindRunner({paramsEl:$('#p2Params'),btn:$('#p2Btn'),msg:$('#p2Msg'),
     get:()=>({router:'eb_router_output_table_two',func:'patch_output_two_data',specs}),
-    ok:(r,b)=>'Success: store '+b.output_number+' now belongs to '+((((r.result||{}).updated_row)||{}).driver_name||('driver '+b.driver_id))+'.'});
+    ok:(r,b)=>{const nm=((((r.result||{}).updated_row)||{}).driver_name||('driver '+b.driver_id)),p=[];
+      if(b.driver_id!==undefined)p.push('driver changed to '+nm);if(b.note!==undefined)p.push('note saved');
+      return 'Success: store '+b.output_number+' - '+p.join(' and ')+' (updated in '+((r.result||{}).updated_in||'?')+').'}});
   const close=()=>{pop.style.display='none'};
   open.onclick=()=>{draw();pop.style.display='flex'};
   $('#p2Close').onclick=close;pop.addEventListener('click',e=>{if(e.target===pop)close()});

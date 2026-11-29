@@ -49,7 +49,7 @@ def get_row_output_two(store_number:float) -> Dict[str,Any] | None :
         return dict(row)
 def get_all_rows_output_two() -> List[Dict[str,Any]] | None :
     query = '''
-    SELECT store_number, store_count, driver_id, driver_name FROM output_data_two
+    SELECT store_number, store_count, driver_id, driver_name, note FROM output_data_two
     '''
     try:
         with get_connection() as conn:

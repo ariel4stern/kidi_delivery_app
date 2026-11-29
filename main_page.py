@@ -355,12 +355,40 @@ def P(name, typ="str", required=True, hint="", options=None):
 
 # ----- special callers -----
 def _patch_two(x: dict):
-    """patch_output_two_data with output_count forced to null: only the driver of the row is changed."""
+    """Change the driver and/or the note of a store row (output_count is always None).
+    Tries patch_output_two_data (output_data_two) first; if that fails, patch_output_data (output_data);
+    if both fail, the error carries the reason from each. A field left empty is sent as None (kept)."""
     number = _no(x)
-    if x.get("driver_id") is None:
-        raise HTTPException(400, "'driver_id' is required.")
-    return r_out2.patch_output_two_data(number, r_out2.PatchOutputDataTwo(output_count=None,
-                                                                       driver_id=x["driver_id"]))
+    driver_id = x.get("driver_id")
+    note = str(x.get("note") or "").strip() or None
+    if driver_id is None and note is None:
+        raise HTTPException(400, "Fill 'driver_id', 'note' or both - nothing to change.")
+
+    def _why(e: Exception) -> str:
+        d = e.detail if isinstance(e, HTTPException) else f"{type(e).__name__}: {e}"
+        return str(d)
+
+    # 1) try output_data_two first
+    try:
+        res = r_out2.patch_output_two_data(number, r_out2.PatchOutputDataTwo(output_count=None,
+                                                                          driver_id=driver_id,
+                                                                          note=note))
+        return {**res, "updated_in": "output_data_two"}
+    except Exception as e1:
+        first = _why(e1)
+
+    # 2) it failed -> try output_data
+    try:
+        res = r_out.patch_output_data(number, r_out.PatchOutputData(output_count=None,
+                                                                    driver_id=driver_id,
+                                                                    note=note))
+        return {**res, "updated_in": "output_data"}
+    except Exception as e2:
+        second = _why(e2)
+
+    raise HTTPException(400, f"Store {number} was not updated. "
+                             f"1) patch_output_two_data (output_data_two) failed: {first} "
+                             f"2) patch_output_data (output_data) failed: {second}")
 
 
 def _patch_line(x: dict):
@@ -466,7 +494,9 @@ REG = {  # TAB 3: router file -> function -> (parameters, caller)
         # "patch_output_two_data" has its own button in Tab 3 (hidden from the function list)
         # output_count is not asked from the user: it is always sent as null (None)
         "patch_output_two_data": ([P("output_number", "int", True, "store number of the row"),
-                                   P("driver_id", "int", True, "id of the new driver")], _patch_two),
+                                   P("driver_id", "int", False, "new driver id (empty = keep current driver)"),
+                                   P("note", "str", False, "new note (empty = keep current note)")],
+                                  _patch_two),
         "refresh_output_table_data_two": ([], lambda x: r_out2.refresh_output_table_data_two()),
     },
 }
@@ -536,5 +566,6 @@ if __name__ == "__main__":
         forwarded_allow_ips="*"
     )
 
-# http://172.22.0.1:8000/ -> mobile web
 # http://127.0.0.1:8000 -> local web
+# ngrok command: ngrok http 8000
+# https://catkinate-craftiest-cara.ngrok-free.dev -> ngrok web
