@@ -110,9 +110,7 @@ def patch_output_two_data(output_number:int,output_data:PatchOutputDataTwo):
         'status':"Success",
         'updated_row': patched_row_two
     }
-pt = PatchOutputDataTwo(driver_id=2)
-patched = patch_output_two_data(output_number=2,output_data=pt)
-print(patched)
+
 
 @output_two_router.delete("/delete/table")
 def refresh_output_table_data_two():

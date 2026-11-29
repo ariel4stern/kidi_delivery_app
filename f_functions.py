@@ -54,9 +54,11 @@ def counting_confirmation(dataframe: pd.DataFrame):
 
         store_number = int(dataframe.loc[i,'store_numbers'])
         store_count = int(dataframe.loc[i,'cartoons_count'])
+        note = dataframe.loc[i,'note']
 
         patched_row = update_output_count_driver_null(st_number=store_number,
-                                                      count=store_count)
+                                                      count=store_count,
+                                                      note=note)
 
         if patched_row is None:
             print(f"Not such store number: {store_number}")
@@ -96,8 +98,9 @@ def approve_driver_count(d_id:int ,count:int ,point:float) -> bool | None :
         poss_cartoons = max_cartoons_per_driver - cartoons_count_driver
 
         data_output_unuse = OutputDataTwo(output_number=point,
-                                       output_count=count - poss_cartoons,
-                                       driver_id=None)
+                                            output_count=count - poss_cartoons,
+                                            driver_id=None,
+                                            note=None)
 
         insert_new_output_two_row(data_output_unuse)
 
@@ -122,8 +125,9 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
     today = str(get_current_day())
 
     for i in unfilled_df.index:
-        store_number = int(unfilled_df.loc[i]['store_numbers'])
-        store_count = int(unfilled_df.loc[i]['cartoons_count'])
+        store_number = int(unfilled_df.loc[i,'store_numbers'])
+        store_count = int(unfilled_df.loc[i,'cartoons_count'])
+        note = str(unfilled_df.loc[i,'note'])
 
         point = get_dist_point(today, store_number)
         if point is None or point['driver_id'] is None:
@@ -146,14 +150,18 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
 
         patched_row = patch_output_data(output_number=store_number,
                                         output_data=PatchOutputData(output_count=store_count,
-                                                                    driver_id=driver_id))['updated_row']
+                                                                    driver_id=driver_id,
+                                                                    note=note))['updated_row']
+
         up = update_driver_count(d_id=driver_id, d_cartoons_count=store_count)
-        print('up driver:',up)
+        if not up:
+            raise ValueError('Driver count failed to update')
+
         unfilled_df.loc[i, "driver_id"] = int(patched_row["driver_id"])
         unfilled_df.loc[i, "driver_name"] = str(patched_row["driver_name"])
+        unfilled_df.loc[i, "note"] = str(patched_row["note"])
 
-    print(pd.concat([filled_df, unfilled_df], ignore_index=True))
-    print(convert_output_table_to_df())
+
     return pd.concat([filled_df, unfilled_df], ignore_index=True)
 
 def merged_output_tables():

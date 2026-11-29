@@ -121,6 +121,5 @@ def refresh_output_table_data():
         'details': "Table output_data deleted successfully."
     }
 
-print(get_all_rows_output())
 
 

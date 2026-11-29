@@ -72,7 +72,7 @@ def insert_row_output_two(store_number:float, store_count:int, driver_id ,note) 
                 VALUES (?, ?, ? ,?,?)
                 '''
 
-                parameters = [store_number, store_count, driver_id,note]
+                parameters = [store_number, store_count, driver_id ,note]
                 select_query = '''
                 SELECT driver_name FROM drivers WHERE driver_id = ?'''
 
@@ -97,7 +97,7 @@ def insert_row_output_two(store_number:float, store_count:int, driver_id ,note) 
     except sqlite3.IntegrityError as e:
         print(str(e))
         return 3
-
+print(insert_row_output_two(1,2,None ,None))
 def patch_output_row_two(store_number,store_count,driver_id,note) -> int | Dict[str,Any] | None:
     if all(not x for x in [store_count,driver_id,note]):
         print('store_number must be provided and with him driver_id')

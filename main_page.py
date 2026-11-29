@@ -18,7 +18,7 @@ import secrets
 import sqlite3
 import sys
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 BASE = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE)).resolve()
@@ -34,8 +34,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from a_dal_stores import initialize_stores
-from b_dal_delivery import initialize_delivery_table
+from a_dal_stores import initialize_stores, get_store
+from b_dal_delivery import initialize_delivery_table, get_distribution_line, update_delivery_day
 from c_dal_drivers import (initialize_drivers, get_drivers_name_ids_status, get_drivers_name_ids,
                            update_driver_available_not, reset_cartoons_count)
 from d_dal_points import (initialize_point_distributions, get_all_dist_point,
@@ -116,8 +116,12 @@ SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <link rel="stylesheet" href="/static/style.css"><script src="/static/common.js"></script></head>
 <body><div id="sky"></div>
 <nav class="tabs"><a href="/" class="home">&#8962; Welcome</a><a href="#tab1">Cartoons Counting</a>
-<a href="#tab2">Save as Excel</a><a href="#tab3">Updating DataBase</a></nav>
+<a href="#tab2">Save as Excel</a><a href="#tab3">Updating DataBase</a>
+<a href="#tab4">Sign a new store</a><a href="#tab5">Insert new driver</a></nav>
 <main>__TABS__</main></body></html>"""
+
+TAB_FILES = ("tab1_counting.html", "tab2_save_print.html", "tab3_database.html",
+             "tab4_new_store.html", "tab5_new_driver.html")
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -127,8 +131,7 @@ def welcome():
 
 @app.get("/app", response_class=HTMLResponse)
 def landing():
-    tabs = "".join(_tpl(n) for n in ("tab1_counting.html", "tab2_save_print.html", "tab3_database.html"))
-    return SHELL.replace("__TABS__", tabs)
+    return SHELL.replace("__TABS__", "".join(_tpl(n) for n in TAB_FILES))
 
 
 def _records(df: pd.DataFrame):
@@ -141,6 +144,7 @@ class CountRow(BaseModel):
     store_number: int
     cartoons: int = Field(..., ge=0)
     bags: int = Field(..., ge=0)
+    note: Optional[str] = Field(None, max_length=200)      # free text, optional
 
 
 class CountBatch(BaseModel):
@@ -154,7 +158,8 @@ def api_rows():
 
 @app.post("/api/counting/row")
 def api_count_row(row: CountRow):
-    done = update_output_count_driver_null(st_number=row.store_number, count=row.cartoons + row.bags)
+    done = update_output_count_driver_null(st_number=row.store_number, count=row.cartoons + row.bags,
+                                           note=(row.note or "").strip() or None)
     if done is None:
         raise HTTPException(404, f"Store number {row.store_number} not found in the output table.")
     return {"row": done}
@@ -170,10 +175,10 @@ def api_count_finish(batch: CountBatch):
         raise HTTPException(400, f"Store number(s) {missing} not found in the output table. "
                                  "Reload the page and count again.")
 
-    # counting_confirmation(dataframe): store_numbers | cartoons_count (cartoons + bags) | driver_id (None)
+    # counting_confirmation(dataframe): store_numbers | cartoons_count (cartoons + bags) | note (text or None)
     df = pd.DataFrame({"store_numbers": [r.store_number for r in batch.rows],
                        "cartoons_count": [r.cartoons + r.bags for r in batch.rows],
-                       "driver_id": [None] * len(batch.rows)})
+                       "note": pd.Series([(r.note or "").strip() or None for r in batch.rows], dtype=object)})
     if not counting_confirmation(df):
         raise HTTPException(400, "The counts could not be saved: a store number was not found in the output table.")
 
@@ -244,6 +249,7 @@ def api_drivers_status():
 
 @app.get("/api/drivers/names")
 def api_drivers_names():
+    """get_drivers_name_ids() -> driver_id + driver_name (little tables in tabs 3, 4, 5 and the toolbar)."""
     return {"drivers": get_drivers_name_ids()}
 
 
@@ -281,7 +287,7 @@ def api_change_point_driver(body: ChangePointDriver):
 
 @app.post("/api/maintenance/reset_counts")
 def api_reset_counts():
-    """Toolbar option 1: reset_cartoons_count() - every driver's cartoons_count back to 0."""
+    """Maintenance option 1: reset_cartoons_count() - every driver's cartoons_count back to 0."""
     try:
         n = reset_cartoons_count()
     except sqlite3.Error as e:
@@ -291,37 +297,36 @@ def api_reset_counts():
     return {"detail": f"Cartoons count was reset to 0 for {n} driver(s)."}
 
 
-@app.post("/api/maintenance/refresh_output")
-def api_refresh_output():
-    """Toolbar option 2: refresh_output_table_data() from eb_router_output_table_two.py."""
+@app.post("/api/maintenance/refresh_both")
+def api_refresh_both():
+    """Maintenance option 2: refresh_output_table_data() (output_data) AND
+    refresh_output_table_data_two() (output_data_two) in one action."""
+    parts = []
     try:
-        r_out.refresh_output_table_data()
-    except HTTPException as e:
-        if e.status_code == 404:   # the router raises 404 when there was nothing to delete
-            return {"detail": "output_data_two was already empty. Nothing to refresh."}
-        raise
+        try:
+            r_out.refresh_output_table_data()
+            parts.append("output_data was refreshed")
+        except HTTPException as e:
+            if e.status_code != 404:
+                raise
+            r_out.initialize_output_table()          # table was empty: rebuild today's rows
+            parts.append("output_data was empty, so it was rebuilt for today")
+        try:
+            r_out2.refresh_output_table_data_two()
+            parts.append("output_data_two was refreshed")
+        except HTTPException as e:
+            if e.status_code != 404:
+                raise
+            parts.append("output_data_two was already empty")
     except sqlite3.Error as e:
         raise HTTPException(400, f"Database error: {e}")
-    return {"detail": "output_data_two was refreshed (all rows deleted)."}
-
-@app.post("/api/maintenance/refresh_output_two")
-def api_refresh_output_two():
-    """Toolbar option 2: refresh_output_table_data_two() from eb_router_output_table_two.py."""
-    try:
-        r_out2.refresh_output_table_data_two()
-    except HTTPException as e:
-        if e.status_code == 404:   # the router raises 404 when there was nothing to delete
-            return {"detail": "output_data_two was already empty. Nothing to refresh."}
-        raise
-    except sqlite3.Error as e:
-        raise HTTPException(400, f"Database error: {e}")
-    return {"detail": "output_data_two was refreshed (all rows deleted)."}
+    return {"detail": "; ".join(parts) + "."}
 
 
-# ---------------------------------------------------------------- tab 3 api (router functions)
+# ---------------------------------------------------------------- tab 3 / 4 / 5 api (router functions)
 @app.get("/api/merged")
 def api_merged():
-    """merged_output_tables() -> output_data + output_data_two (used by the unique button)."""
+    """merged_output_tables() -> output_data + output_data_two."""
     try:
         df = merged_output_tables()
     except Exception as e:
@@ -337,6 +342,18 @@ def _no(x: dict, key: str = "output_number") -> int:
     return int(x.pop(key))
 
 
+DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+
+
+def P(name, typ="str", required=True, hint="", options=None):
+    """One parameter of a function. typ: int | float | str | int_list | str_list | select."""
+    d = {"name": name, "type": typ, "required": required, "hint": hint}
+    if options:
+        d["options"] = options
+    return d
+
+
+# ----- special callers -----
 def _patch_two(x: dict):
     """patch_output_two_data with output_count forced to null: only the driver of the row is changed."""
     number = _no(x)
@@ -346,58 +363,126 @@ def _patch_two(x: dict):
                                                                        driver_id=x["driver_id"]))
 
 
-R_STORE, R_DELIV, R_DRV, R_PTS = "a_router_store", "b_router_delivery", "c_router_drivers", "d_router_points"
-R_OUT, R_OUT2 = "e_router_output_table", "eb_router_output_table_two"
+def _patch_line(x: dict):
+    """Fields left empty are sent as None, so they are NOT overwritten with an empty list."""
+    return r_deliv.patch_existing_distribution_line(r_deliv.PatchDistributionLine(
+        day=x["day"], stores_numbers=x.get("stores_numbers"), distribution_areas=x.get("distribution_areas")))
 
-REG = {  # router file -> function -> (JSON template, caller)
+
+def _update_day(x: dict):
+    """update_delivery_day(day, store_number) from b_dal_delivery (a DAL function: checks added here)."""
+    day, number = str(x["day"]).strip().lower(), int(x["store_number"])
+    line = get_distribution_line(day)
+    if line is None:
+        raise HTTPException(404, f"Day '{day}' not found.")
+    if get_store(number) is None:
+        raise HTTPException(404, f"Store {number} does not exist. Create it first with insert_store.")
+    if number in line["stores_numbers"]:
+        raise HTTPException(409, f"Store {number} is already in {day}.")
+    if not update_delivery_day(day, number):
+        raise HTTPException(409, f"Store {number} could not be added to {day}.")
+    return {"status": "Success", "day": day,
+            "stores_numbers": ", ".join(str(n) for n in get_distribution_line(day)["stores_numbers"])}
+
+
+def _update_point(x: dict):
+    """update_day_point of d_router_points. The router function there has the same name as the DAL function
+    it calls, so it calls itself - this caller validates with the router's model and calls the DAL directly."""
+    p = r_pts.UpdatePoint(**x)
+    try:
+        res = dal_update_day_point(p.d_id, p.day, p.point)
+    except sqlite3.IntegrityError:
+        raise HTTPException(404, f"Driver id {p.d_id} not found.")
+    if not res:
+        raise HTTPException(404, f"Point {p.point} not found for {p.day}.")
+    return {"status": "Success, Driver_id & Driver_name", "Updated distribution point": res}
+
+
+# ----- the functions (parameters list + caller), shared between tabs -----
+F_INSERT_STORE = ([P("store_number", "int", True, "e.g. 100"), P("store_name", "str", True, "e.g. name"),
+                   P("store_area", "str", True, "e.g. area")],
+                  lambda x: r_store.insert_store(r_store.Store(**x)))
+F_UPDATE_DAY = ([P("day", "select", True, "", DAYS), P("store_number", "int", True, "store to add to that day")],
+                _update_day)
+F_INSERT_POINT = ([P("d_id", "int", False, "driver id (empty = nobody)"), P("day", "select", True, "", DAYS),
+                   P("point", "int", True, "the store number")],
+                  lambda x: r_pts.insert_point(r_pts.Point(**x)))
+F_INSERT_DRIVER = ([P("name", "str", True, "driver name"), P("phone", "str", True, "9-10 digits")],
+                   lambda x: r_drv.insert_new_driver(r_drv.NewDriver(**x)))
+F_UPDATE_POINT = ([P("d_id", "int", True, "new driver id"), P("day", "select", True, "", DAYS),
+                   P("point", "int", True, "the store number")],
+                  _update_point)
+
+R_STORE, R_DELIV, R_DRV, R_PTS = "a_router_store", "b_router_delivery", "c_router_drivers", "d_router_points"
+R_OUT, R_OUT2, R_DAL_DELIV = "e_router_output_table", "eb_router_output_table_two", "b_dal_delivery"
+
+REG = {  # TAB 3: router file -> function -> (parameters, caller)
     R_STORE: {
-        "insert_store": ({"store_number": 100, "store_name": "name", "store_area": "area"},
-                         lambda x: r_store.insert_store(r_store.Store(**x))),
-        "patch_store": ({"store_number": 1, "store_name": "new name", "store_area": "new area"},
+        "insert_store": F_INSERT_STORE,
+        "patch_store": ([P("store_number", "int", True, "store to change"), P("store_name", "str", False, "new name"),
+                         P("store_area", "str", False, "new area")],
                         lambda x: r_store.patch_store(_no(x, "store_number"), r_store.StoreUpdate(**x))),
-        "delete_existing_store": ({"store_number": 100},
+        "delete_existing_store": ([P("store_number", "int", True, "store to delete")],
                                   lambda x: r_store.delete_existing_store(int(x["store_number"]))),
     },
     R_DELIV: {
         "patch_existing_distribution_line": (
-            {"day": "sunday", "stores_numbers": [1, 3], "distribution_areas": ["area"]},
-            lambda x: r_deliv.patch_existing_distribution_line(r_deliv.PatchDistributionLine(**x))),
+            [P("day", "select", True, "", DAYS), P("stores_numbers", "int_list", False, "e.g. 1, 3, 5"),
+             P("distribution_areas", "str_list", False, "e.g. area1, area2")], _patch_line),
     },
     R_DRV: {
-        "insert_new_driver": ({"name": "name", "phone": "0500000000"},
-                              lambda x: r_drv.insert_new_driver(r_drv.NewDriver(**x))),
+        "insert_new_driver": F_INSERT_DRIVER,
         "patch_existing_driver": (
-            {"driver_id": 1, "name": "name", "phone": "0500000000", "status": "available",
-             "cartoons_count": 1, "max_cartoons": 200},
+            [P("driver_id", "int", True, "driver to change"), P("name", "str", False, "new name"),
+             P("phone", "str", False, "new phone"),
+             P("status", "select", False, "", ["available", "un_available"]),
+             P("cartoons_count", "int", False, "added to the current count"),
+             P("max_cartoons", "int", False, "new maximum")],
             lambda x: r_drv.patch_existing_driver(_no(x, "driver_id"), r_drv.PatchDriver(**x))),
-        "delete_existing_driver": ({"driver_id": 1},
+        "delete_existing_driver": ([P("driver_id", "int", True, "driver to delete")],
                                    lambda x: r_drv.delete_existing_driver(int(x["driver_id"]))),
     },
     R_PTS: {
-        "insert_point": ({"d_id": 1, "day": "sunday", "point": 3},
-                         lambda x: r_pts.insert_point(r_pts.Point(**x))),
-        "update_day_point": ({"d_id": 1, "day": "sunday", "point": 3},
-                             lambda x: r_pts.update_day_point(r_pts.UpdatePoint(**x))),
-        "delete_point": ({"day": "sunday", "point": 3},
+        "insert_point": F_INSERT_POINT,
+        "update_day_point": F_UPDATE_POINT,
+        "delete_point": ([P("day", "select", True, "", DAYS), P("point", "int", True, "the store number")],
                          lambda x: r_pts.delete_point(str(x["day"]), int(x["point"]))),
     },
     R_OUT: {
-        "get_output_data": ({}, lambda x: r_out.get_output_data()),
-        "insert_new_output_row": ({"output_number": 3, "output_count": 10, "driver_id": 1},
+        "get_output_data": ([], lambda x: r_out.get_output_data()),
+        "insert_new_output_row": ([P("output_number", "float", True, "store number"),
+                                   P("output_count", "int", True, "count"), P("driver_id", "int", False, "driver id"),
+                                   P("note", "str", False, "free text")],
                                   lambda x: r_out.insert_new_output_row(r_out.OutputData(**x))),
-        "patch_output_data": ({"output_number": 3, "output_count": 10, "driver_id": 1},
+        "patch_output_data": ([P("output_number", "int", True, "store number"),
+                               P("output_count", "int", False, "count"), P("driver_id", "int", False, "driver id"),
+                               P("note", "str", False, "free text")],
                               lambda x: r_out.patch_output_data(_no(x), r_out.PatchOutputData(**x))),
-        "delete_output_data_by_number": ({"output_number": 3},
+        "delete_output_data_by_number": ([P("output_number", "int", True, "store number")],
                                          lambda x: r_out.delete_output_data_by_number(_no(x))),
-        "refresh_output_table_data": ({}, lambda x: r_out.refresh_output_table_data()),
+        "refresh_output_table_data": ([], lambda x: r_out.refresh_output_table_data()),
     },
     R_OUT2: {
         # "patch_output_two_data" has its own button in Tab 3 (hidden from the function list)
-        # output_count is not asked from the user: it is always sent as null (None) from here
-        "patch_output_two_data": ({"output_number": 3, "driver_id": 1}, lambda x: _patch_two(x)),
-        "refresh_output_table_data_two": ({}, lambda x: r_out2.refresh_output_table_data_two()),
+        # output_count is not asked from the user: it is always sent as null (None)
+        "patch_output_two_data": ([P("output_number", "int", True, "store number of the row"),
+                                   P("driver_id", "int", True, "id of the new driver")], _patch_two),
+        "refresh_output_table_data_two": ([], lambda x: r_out2.refresh_output_table_data_two()),
     },
 }
+
+REG4 = {  # TAB 4: sign a new store
+    R_STORE: {"insert_store": F_INSERT_STORE},
+    R_DAL_DELIV: {"update_delivery_day": F_UPDATE_DAY},
+    R_PTS: {"insert_point": F_INSERT_POINT},
+}
+
+REG5 = {  # TAB 5: insert new driver
+    R_DRV: {"insert_new_driver": F_INSERT_DRIVER},
+    R_PTS: {"update_day_point": F_UPDATE_POINT},
+}
+
+GROUPS = {"tab3": REG, "tab4": REG4, "tab5": REG5}
 
 
 def _run(fn, body):
@@ -409,18 +494,28 @@ def _run(fn, body):
         return JSONResponse({"ok": False, "detail": f"{type(e).__name__}: {e}"}, status_code=400)
 
 
+def _specs(group: dict):
+    return {k: {f: spec[0] for f, spec in v.items()} for k, v in group.items()}
+
+
 @app.get("/api/manage/registry")
 def manage_registry():
-    return {k: {f: spec[0] for f, spec in v.items()} for k, v in REG.items()}
+    return _specs(REG)
+
+
+@app.get("/api/manage/registry/{tab}")
+def manage_registry_tab(tab: str):
+    group = GROUPS.get(tab)
+    if group is None:
+        raise HTTPException(404, "Unknown tab.")
+    return _specs(group)
 
 
 @app.post("/api/manage/{router}/{func}")
 def manage_call(router: str, func: str, body: dict = Body(default={})):
-    print(router)
     if router.endswith(".py"):
         router = router[:-3]
-    print(router)
-    spec = REG.get(router, {}).get(func)
+    spec = next((g[router][func] for g in GROUPS.values() if func in g.get(router, {})), None)
     if spec is None:
         raise HTTPException(404, "Unknown router/function.")
     return _run(spec[1], body)

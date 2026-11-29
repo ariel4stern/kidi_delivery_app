@@ -170,6 +170,30 @@ def patch_distribution_line(day:str, stores_numbers_l,
 
     return get_distribution_line(day)
 
+def update_delivery_day(day: str, store_number: int) -> bool | None:
+    existing_distribution_lines = get_distribution_line(day)
+
+    if existing_distribution_lines is None:
+        print('day not exists')
+        return None
+
+    numbers = existing_distribution_lines['stores_numbers'].copy()
+    numbers.append(store_number)
+
+    query = '''
+    UPDATE distribution_lines
+    SET stores_numbers = ?
+    WHERE day = ?;
+    '''
+
+    with get_connection() as conn:
+        cursor = conn.execute(
+            query,
+            (json.dumps(numbers), day)
+        )
+
+        return cursor.rowcount > 0
+
 def clear_distribution_line(day:str) -> bool :
     done = patch_distribution_line(day, [],[])
     if not done:

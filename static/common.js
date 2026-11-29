@@ -24,11 +24,78 @@ function modal(title,html,onOk){
   ov.innerHTML='<div class="box"><h3>'+esc(title)+'</h3><div class="mb">'+html+'</div><div class="msg" hidden></div><div class="row"><button class="go">Confirm</button><button class="x">Close</button></div></div>';
   document.body.appendChild(ov);const box=$('.box',ov),m=$('.msg',ov);
   $('.x',ov).onclick=()=>ov.remove();
-  $('.go',ov).onclick=async()=>{try{say(m,await onOk(box),true)}catch(e){say(m,e.message,false)}};
+  $('.go',ov).onclick=async()=>{try{say(m,await onOk(box),true);refreshViews()}catch(e){say(m,e.message,false)}};
   return box}
 function sky(){const s=$('#sky');if(!s)return;
   for(let i=0;i<40;i++){const d=document.createElement('i');d.className='dot';const z=2+Math.random()*5;
     d.style.cssText=`left:${Math.random()*100}%;width:${z}px;height:${z}px;--dx:${Math.random()*120-60}px;animation-duration:${12+Math.random()*20}s;animation-delay:-${Math.random()*30}s`;s.appendChild(d)}}
+
+/* ---------- shared tables (refreshed after every successful action) ---------- */
+function refreshViews(){loadMerged();loadOut();loadDrivers()}
+async function loadMerged(){const o=$('#mrgTable');if(o)try{o.innerHTML=table((await api('/api/merged')).rows)}catch(e){o.textContent=e.message}}
+async function loadDrivers(){                       /* get_drivers_name_ids -> little table: driver_name + id */
+  const els=$$('.drvTable');if(!els.length)return;
+  try{const d=(await api('/api/drivers/names')).drivers;
+    const h=table(d.map(x=>({driver_name:x.driver_name,driver_id:x.driver_id})));els.forEach(e=>e.innerHTML=h)}
+  catch(e){els.forEach(x=>x.textContent=e.message)}}
+
+/* ---------- parameter forms (tab 3, 4, 5): list of parameters + one input cell beside each ---------- */
+const TYPE={int:'whole number',float:'number',str:'text',int_list:'numbers, comma separated',str_list:'texts, comma separated',select:'choose'};
+function paramsHtml(specs){
+  if(!specs.length)return'<p>This function needs no parameters.</p>';
+  return'<div class="tw"><table><tr><th>Parameter</th><th>Type</th><th>Value</th></tr>'+specs.map((s,i)=>{
+    let inp;
+    if(s.type==='select')inp=`<select data-i="${i}">`+(s.required?'':'<option value=""></option>')+s.options.map(o=>`<option>${esc(o)}</option>`).join('')+'</select>';
+    else if(s.type==='int'||s.type==='float')inp=`<input data-i="${i}" type="number" min="0" step="${s.type==='int'?1:'any'}" placeholder="${esc(s.hint)}">`;
+    else inp=`<input data-i="${i}" type="text" style="min-width:220px" placeholder="${esc(s.hint)}">`;
+    return`<tr><td><b>${esc(s.name)}${s.required?' *':''}</b></td><td>${esc(TYPE[s.type]||s.type)}</td><td>${inp}</td></tr>`}).join('')+'</table></div>'}
+function coerce(s,raw){                              /* text from the cell -> the right JSON value (undefined = left empty) */
+  raw=String(raw??'').trim();if(raw==='')return undefined;
+  if(s.type==='int'||s.type==='float'){const n=Number(raw);
+    if(!Number.isFinite(n)||(s.type==='int'&&!Number.isInteger(n)))throw new Error(`${s.name} must be ${s.type==='int'?'a whole number':'a number'}.`);return n}
+  if(s.type==='int_list'){const a=raw.split(/[\s,]+/).filter(Boolean).map(Number);
+    if(!a.length||a.some(n=>!Number.isInteger(n)))throw new Error(`${s.name} must be whole numbers separated by commas.`);return a}
+  if(s.type==='str_list')return raw.split(',').map(x=>x.trim()).filter(Boolean);
+  return raw}
+function collect(root,specs){                        /* all cells -> one valid JSON object */
+  const body={},missing=[];
+  specs.forEach((s,i)=>{const el=$(`[data-i="${i}"]`,root);el.classList.remove('bad');
+    let v;try{v=coerce(s,el.value)}catch(e){el.classList.add('bad');throw e}
+    if(v===undefined){if(s.required){el.classList.add('bad');missing.push(s.name)}return}
+    body[s.name]=v});
+  if(missing.length)throw new Error('Fill the required parameter(s): '+missing.join(', ')+'.');
+  return body}
+function bindRunner(o){                              /* o: paramsEl, btn, msg, out?, get(), ok?(result, body) */
+  const draw=()=>{o.paramsEl.innerHTML=paramsHtml(o.get().specs);o.msg.hidden=true;if(o.out)o.out.innerHTML=''};
+  o.btn.onclick=async()=>{const f=o.get();
+    try{const body=collect(o.paramsEl,f.specs);
+      const r=await api(`/api/manage/${f.router}/${f.func}`,body);
+      say(o.msg,o.ok?o.ok(r,body):'Success: '+f.func+' completed.',true);
+      if(o.out)o.out.innerHTML=render(r.result);
+      refreshViews()}
+    catch(e){say(o.msg,e.message,false);if(o.out)o.out.innerHTML=''}};
+  return draw}
+async function initForms(){                          /* every .fnForm box (tab 3, 4, 5) */
+  for(const box of $$('.fnForm')){
+    const R=await api('/api/manage/registry/'+box.dataset.tab),hide=box.dataset.hide||'';
+    const rs=$('.rSel',box),fs=$('.fSel',box);
+    const fill=()=>{if(rs)fs.innerHTML=Object.keys(R[rs.value]).filter(f=>f!==hide).map(f=>`<option>${f}</option>`).join('')};
+    if(rs)rs.innerHTML=Object.keys(R).map(k=>`<option>${k}</option>`).join('');
+    else fs.innerHTML=Object.entries(R).flatMap(([r,fn])=>Object.keys(fn).map(f=>`<option value="${r}|${f}">${f}</option>`)).join('');
+    const get=()=>{let r,f;if(rs){r=rs.value;f=fs.value}else[r,f]=fs.value.split('|');return{router:r,func:f,specs:R[r][f]}};
+    const draw=bindRunner({paramsEl:$('.pArea',box),btn:$('.runBtn',box),msg:$('.runMsg',box),out:$('.runOut',box),get});
+    if(rs)rs.onchange=()=>{fill();draw()};
+    fs.onchange=draw;fill();draw()}}
+async function initPatch2(){                         /* unique function: patch_output_two_data */
+  const open=$('#p2Open');if(!open)return;
+  const specs=(await api('/api/manage/registry/tab3')).eb_router_output_table_two.patch_output_two_data,pop=$('#p2Pop');
+  const draw=bindRunner({paramsEl:$('#p2Params'),btn:$('#p2Btn'),msg:$('#p2Msg'),
+    get:()=>({router:'eb_router_output_table_two',func:'patch_output_two_data',specs}),
+    ok:(r,b)=>'Success: store '+b.output_number+' now belongs to '+((((r.result||{}).updated_row)||{}).driver_name||('driver '+b.driver_id))+'.'});
+  const close=()=>{pop.style.display='none'};
+  open.onclick=()=>{draw();pop.style.display='flex'};
+  $('#p2Close').onclick=close;pop.addEventListener('click',e=>{if(e.target===pop)close()});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')close()})}
 
 /* ---------- toolbar ---------- */
 function toolbar(){
@@ -47,28 +114,30 @@ function toolbar(){
         if(!pt||!dr)throw new Error('Choose one point and one driver.');
         return(await api('/api/points/change_driver',{point:+pt.value,driver_id:+dr.value})).detail})};
   b('btnMaint').onclick=()=>modal('Maintenance',
-    '<label><input type="radio" name="mt" value="1">Reset all drivers cartoons count to 0</label><label><input type="radio" name="mt" value="2">Refresh output_data_two</label><label><input type="radio" name="mt" value="3">Refresh output_data</label>',
+    '<label><input type="radio" name="mt" value="1">Reset all drivers cartoons count to 0</label><label><input type="radio" name="mt" value="2">Refresh the output tables (output_data + output_data_two)</label>',
     async box=>{const v=($('[name=mt]:checked',box)||{}).value;if(!v)throw new Error('Choose one option.');
       if(v==='1')return(await api('/api/maintenance/reset_counts',{})).detail;
-      if(v==='2')return(await api('/api/maintenance/refresh_output_two',{})).detail;
-      await api('/api/manage/e_router_output_table.py/refresh_output_table_data',{});return'output_data was refreshed.'})}
+      const d=(await api('/api/maintenance/refresh_both',{})).detail;
+      locked=false;const m=$('#cntMsg');if(m)m.hidden=true;await loadRows();   /* counting can start again */
+      return d})}
 
 /* ---------- tab 1 ---------- */
 let locked=false;
 async function loadRows(){
   const t=$('#cntBody');if(!t)return;
   const rows=(await api('/api/rows')).rows;
-  t.innerHTML=rows.map(r=>`<tr data-n="${r.store_number}"><td>${r.store_number}</td><td><input type="number" min="0" class="c"></td><td><input type="number" min="0" class="g"></td></tr>`).join('')||'<tr><td colspan=3>No stores today.</td></tr>';
+  t.innerHTML=rows.map(r=>`<tr data-n="${r.store_number}"><td>${r.store_number}</td><td><input type="number" min="0" class="c"></td><td><input type="number" min="0" class="g"></td><td><input type="text" class="n" maxlength="200" style="min-width:200px" placeholder="optional note"></td></tr>`).join('')||'<tr><td colspan=4>No stores today.</td></tr>';
   $$('#cntBody input').forEach(i=>i.oninput=check);check()}
-const empty=()=>$$('#cntBody input').filter(i=>i.value==='');
+const empty=()=>$$('#cntBody input.c,#cntBody input.g').filter(i=>i.value==='');   /* the note is never required */
 function check(){const b=$('#btnFinish');if(b)b.classList.toggle('off',locked||empty().length>0)}
 async function finish(){
   const m=$('#cntMsg'),e=empty();
   if(e.length){e.forEach(i=>i.classList.add('bad'));e[0].scrollIntoView({block:'center'});e[0].focus();
     return say(m,'You must fill all cells. If no cartoons left, fill with 0.',false)}
-  const rows=$$('#cntBody tr[data-n]').map(tr=>({store_number:+tr.dataset.n,cartoons:+$('.c',tr).value,bags:+$('.g',tr).value}));
+  const rows=$$('#cntBody tr[data-n]').map(tr=>({store_number:+tr.dataset.n,cartoons:+$('.c',tr).value,bags:+$('.g',tr).value,
+    note:$('.n',tr).value.trim()||null}));                    /* empty note -> null (None) */
   try{await api('/api/counting/finish',{rows});locked=true;$$('#cntBody input').forEach(i=>i.disabled=true);check();
-    say(m,'Success You allow to move on',true);loadOut()}
+    say(m,'Success You allow to move on',true);refreshViews()}
   catch(x){say(m,x.message,false)}}
 
 /* ---------- tab 2 ---------- */
@@ -80,25 +149,8 @@ async function download(){const m=$('#outMsg');
     a.download=(r.headers.get('content-disposition')||'').match(/filename="?([^";]+)/)?.[1]||'distribution_report.xlsx';a.click();say(m,'Excel file downloaded.',true)}
   catch(e){say(m,e.message,false)}}
 
-/* ---------- tab 3 ---------- */
-let REG={};
-async function loadMerged(){const o=$('#mrgTable');if(o)try{o.innerHTML=table((await api('/api/merged')).rows)}catch(e){o.textContent=e.message}}
-async function initDb(){
-  const rs=$('#rSel');if(!rs)return;REG=await api('/api/manage/registry');
-  rs.innerHTML=Object.keys(REG).map(k=>`<option>${k}</option>`).join('');
-  const fn=()=>{const f=$('#fSel');f.innerHTML=Object.keys(REG[rs.value]).filter(x=>x!=='patch_output_two_data').map(k=>`<option>${k}</option>`).join('');tpl()};
-  const tpl=()=>{const t=REG[rs.value][$('#fSel').value]||{};$('#jIn').value=Object.keys(t).length?JSON.stringify(t,null,2):'';$('#jIn').hidden=!Object.keys(t).length};
-  rs.onchange=fn;$('#fSel').onchange=tpl;fn();
-  const run=async(router,func,txt,msg,out)=>{
-    try{const body=txt.trim()?JSON.parse(txt):{};const r=await api(`/api/manage/${router}/${func}`,body);
-      say(msg,'Success: '+func+' completed.',true);if(out)out.innerHTML=render(r.result)}
-    catch(e){say(msg,e.message,false);if(out)out.innerHTML=''}};
-  $('#runBtn').onclick=()=>run(rs.value,$('#fSel').value,$('#jIn').value,$('#runMsg'),$('#runOut'));
-  const t2=REG['eb_router_output_table_two.py'].patch_output_two_data;$('#p2In').value=JSON.stringify(t2,null,2);
-  $('#p2Btn').onclick=async()=>{await run('eb_router_output_table_two.py','patch_output_two_data',$('#p2In').value,$('#p2Msg'));loadMerged()};
-  loadMerged()}
-
 document.addEventListener('DOMContentLoaded',()=>{
   sky();toolbar();$('#btnFinish')&&($('#btnFinish').onclick=finish);
   $('#btnDl')&&($('#btnDl').onclick=download);$('#btnRef')&&($('#btnRef').onclick=loadOut);
-  loadRows().catch(()=>{});loadOut();initDb().catch(()=>{})});
+  loadRows().catch(()=>{});loadOut();loadDrivers();loadMerged();
+  initForms().catch(e=>console.error(e));initPatch2().catch(e=>console.error(e))});
