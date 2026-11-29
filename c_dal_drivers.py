@@ -37,8 +37,8 @@ def create_table_drivers():
         conn.execute(query)
 def insert_existing_drivers() -> int | None :
     drivers_dict = {
-        "name" : ['moshe','leonid','uriel','ishay','nobody'],
-        "phone": ['051','052','053','054','055']
+        "name" : ['משה','לאוניד','אוריאל','ישי'],
+        "phone": ['051','052','053','054']
     }
     drivers_zip = list(zip(
         drivers_dict['name'],
@@ -173,7 +173,7 @@ def patch_driver(d_id:int,d_name,d_phone,d_cartoons_count
         parameters.append(d_cartoons_count)
 
     if d_max_cartoons is not None:
-        query = query + ' max_cartoons = ?,'
+        query = query + ' max_cartoons_count = ?,'
         parameters.append(d_max_cartoons)
 
     if d_status is not None:

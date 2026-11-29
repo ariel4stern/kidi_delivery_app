@@ -86,7 +86,11 @@ def get_store(store_number) -> Dict[str, Any] | None:
         if row is None:
             return None
         return dict(row) if row else None
-
+def get_store_name(store_number) -> str | None:
+    query = '''SELECT store_name FROM stores WHERE store_number = ?;'''
+    with get_connection() as conn:
+        row = conn.execute(query, (store_number,)).fetchone()
+        return row[0] if row is not None else None
 def insert_new_store(store_number_f, store_name_f,store_area_f) -> Dict[str, Any] | None :
     query = '''INSERT INTO stores(store_number,store_name,store_area) VALUES (?,?,?)'''
     try:

@@ -5,6 +5,9 @@ import pandas as pd
 from a_dal_stores import (
     get_store
 )
+from a_dal_stores import (
+    get_store_table
+)
 from c_dal_drivers import (
     get_cartoons_count,
     get_max_cartoons,
@@ -77,8 +80,7 @@ def convert_output_table_to_df():
 def extract_nan_stores(dataframe: pd.DataFrame)-> Tuple[pd.DataFrame | None, pd.DataFrame | None]:
     not_nan_values = dataframe[dataframe['driver_id'].notna()].copy().sort_values(by=['cartoons_count'],ascending=False).reset_index(drop=True)
     nan_values = dataframe[dataframe['driver_id'].isna()].copy().sort_values(by=['cartoons_count'],ascending=False).reset_index(drop=True)
-    print(nan_values)
-    print(not_nan_values)
+
     if len(nan_values)==0:
         return None,None
     return nan_values,not_nan_values
@@ -86,15 +88,12 @@ def approve_driver_count(d_id:int ,count:int ,point:float) -> bool | None :
     cartoons_count_driver = get_cartoons_count(d_id)
 
     max_cartoons_per_driver = get_max_cartoons(d_id)
-    print("cartoons_count_driver",cartoons_count_driver)
-    print("max_cartoons_per_driver",max_cartoons_per_driver)
+
     if max_cartoons_per_driver is None or cartoons_count_driver is None:
         print('Not such driver')
         return None
 
-    print("condition:",max_cartoons_per_driver < (count + cartoons_count_driver))
     if max_cartoons_per_driver < (count + cartoons_count_driver):
-        print("checking_approv")
         poss_cartoons = max_cartoons_per_driver - cartoons_count_driver
 
         data_output_unuse = OutputDataTwo(output_number=point,
@@ -137,7 +136,7 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
 
         driver_id = int(point['driver_id'])
         available_ids = [d['driver_id'] for d in (get_available_drivers() or [])]
-        print(available_ids)
+
         if driver_id not in available_ids:          # un_available -> NaN, always
             print(f'driver {driver_id} not in available drivers')
             clear_output_driver(store_number, store_count)
@@ -165,24 +164,43 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
     return pd.concat([filled_df, unfilled_df], ignore_index=True)
 
 def merged_output_tables():
-    """output_data + output_data_two as one DataFrame (column 'source' tells where each row came from).
-    A store that has no driver in output_data and was moved to output_data_two is shown only once."""
+    """output_data + output_data_two as one DataFrame.
+    A store that has no driver in output_data and was moved
+    to output_data_two is shown only once.
+    """
+
     data1 = pd.DataFrame(get_all_rows_output() or [])
-    print(data1)
-    data2 = pd.DataFrame(get_all_rows_output_two() or []) if rows_exists("output_data_two") else pd.DataFrame()
-    print(data2)
+
+    data2 = (
+        pd.DataFrame(get_all_rows_output_two() or [])
+        if rows_exists("output_data_two")
+        else pd.DataFrame()
+    )
+
     if not data1.empty and not data2.empty:
-        moved = data1['driver_id'].isna() & data1['store_number'].isin(data2['store_number'])
+        moved = (
+            data1['driver_id'].isna()
+            & data1['store_number'].isin(data2['store_number'])
+        )
         data1 = data1[~moved]
 
     if not data1.empty:
         data1.insert(0, 'source', 'output_data')
+
     if not data2.empty:
         data2.insert(0, 'source', 'output_data_two')
 
-    combined = pd.concat([d for d in (data1, data2) if not d.empty], ignore_index=True)
+    combined = pd.concat(
+        [d for d in (data1, data2) if not d.empty],
+        ignore_index=True
+    )
+
     if combined.empty:
         return combined
+
+    combined.insert(5, 'driver_total_store_count', '')
+
+    combined['driver_total_store_count'] = combined.groupby('driver_id')['store_count'].transform('sum')
 
     return combined.sort_values(by=['store_number', 'source'], kind='stable').reset_index(drop=True).fillna('')
 
@@ -197,14 +215,24 @@ def export_excel():
     base_file_path = Path(REPORTS_DIR_PATH, f"distribution_report_{file_number_str}.xlsx")
 
     dataframe = merged_output_tables()
-    print(dataframe)
-    dataframe = dataframe.sort_values(by=['driver_name','store_count'],na_position='last',ignore_index=True)
-    dataframe.insert(2, 'store_name', '')
-    for i in range(len(dataframe)):
-        dataframe.loc[i, 'driver_name'] = driver_name_to_hebrow(str(dataframe.loc[i, 'driver_name']))
-        dataframe.loc[i,'store_name'] = str(get_store(int(dataframe.loc[i, 'store_number']))['store_name']).replace('_', ' ')
 
-    dataframe = dataframe.drop(columns=['source','driver_id'])
+    dataframe = dataframe.sort_values(by=['driver_name','store_count'],na_position='last',ignore_index=True)
+
+    dataframe.insert(2, 'store_name', '')
+
+    stores_dict = { store['store_number']  :  store['store_name'] for store in get_store_table() }
+
+    dataframe['store_name'] = (dataframe['store_number'].map(stores_dict).str.replace('_', ' ', regex=False))
+
+    dataframe = dataframe.drop(columns=['source','driver_id']).sort_values(by=['driver_name','store_count'],na_position='last',ignore_index=True)
+    dataframe = dataframe.rename(columns={
+    'store_number': 'מספר חנות',
+    'store_name': 'שם חנות',
+    'store_count': 'מספר קרטונים',
+    'driver_name': 'שם נהג',
+    'note': 'הערה',
+    'driver_total_store_count': 'סך-הכל'
+    })
 
     dataframe.to_excel(base_file_path, index=False,na_rep='')
     return base_file_path

@@ -32,7 +32,8 @@ function sky(){const s=$('#sky');if(!s)return;
 
 /* ---------- shared tables (refreshed after every successful action) ---------- */
 function refreshViews(){loadMerged();loadOut();loadDrivers()}
-async function loadMerged(){const o=$('#mrgTable');if(o)try{o.innerHTML=table((await api('/api/merged')).rows)}catch(e){o.textContent=e.message}}
+async function loadMerged(){const o=$('#mrgTable');if(o)try{const r=(await api('/api/merged?only_empty=1')).rows;   /* only rows with empty cells */
+    o.innerHTML=r.length?table(r):'<p>No rows with empty cells.</p>'}catch(e){o.textContent=e.message}}
 async function loadDrivers(){                       /* get_drivers_name_ids -> little table: driver_name + id */
   const els=$$('.drvTable');if(!els.length)return;
   try{const d=(await api('/api/drivers/names')).drivers;
@@ -128,7 +129,7 @@ let locked=false;
 async function loadRows(){
   const t=$('#cntBody');if(!t)return;
   const rows=(await api('/api/rows')).rows;
-  t.innerHTML=rows.map(r=>`<tr data-n="${r.store_number}"><td>${r.store_number}</td><td><input type="number" min="0" class="c"></td><td><input type="number" min="0" class="g"></td><td><input type="text" class="n" maxlength="200" style="min-width:200px" placeholder="optional note"></td></tr>`).join('')||'<tr><td colspan=4>No stores today.</td></tr>';
+  t.innerHTML=rows.map(r=>`<tr data-n="${r.store_number}"><td>${r.store_number}</td><td>${esc(r.store_name)}</td><td><input type="number" min="0" class="c"></td><td><input type="number" min="0" class="g"></td><td><input type="text" class="n" maxlength="200" style="min-width:200px" placeholder="optional note"></td></tr>`).join('')||'<tr><td colspan=5>No stores today.</td></tr>';
   $$('#cntBody input').forEach(i=>i.oninput=check);check()}
 const empty=()=>$$('#cntBody input.c,#cntBody input.g').filter(i=>i.value==='');   /* the note is never required */
 function check(){const b=$('#btnFinish');if(b)b.classList.toggle('off',locked||empty().length>0)}

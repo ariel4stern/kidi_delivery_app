@@ -1,17 +1,7 @@
 <section id="tab3">
   <h2>Updating DataBase</h2>
-  <p>Choose a router and a function, fill the values next to each parameter (* = required) and press Confirm and run.</p>
 
-  <div class="fnForm" data-tab="tab3" data-hide="patch_output_two_data">
-    <div class="row"><select class="rSel"></select><select class="fSel"></select></div>
-    <div class="pArea"></div>
-    <button class="runBtn">Confirm and run</button>
-    <div class="runMsg msg" hidden></div>
-    <div class="runOut"></div>
-  </div>
-  <hr>
-
-  <!-- ===== unique function: patch_output_two_data ===== -->
+  <!-- ===== unique function: patch_output_two_data (first) ===== -->
   <h3>Change driver of a row in output_data_two</h3>
   <div class="row">
     <button id="p2Open">Change driver (patch_output_two_data)</button>
@@ -35,7 +25,20 @@
     </div>
   </div>
 
-  <!-- DataFrame from merged_output_tables(): always visible, refreshed after every action -->
-  <h4>Current data (output_data + output_data_two)</h4>
+  <!-- DataFrame from merged_output_tables(): only rows with empty cells, refreshed after every action -->
+  <h4>Rows with empty cells (output_data + output_data_two)</h4>
   <div id="mrgTable"></div>
+  <hr>
+
+  <!-- ===== router functions (second) ===== -->
+  <h3>Router functions</h3>
+  <p>Choose a router and a function, fill the values next to each parameter (* = required) and press Confirm and run.</p>
+
+  <div class="fnForm" data-tab="tab3" data-hide="patch_output_two_data">
+    <div class="row"><select class="rSel"></select><select class="fSel"></select></div>
+    <div class="pArea"></div>
+    <button class="runBtn">Confirm and run</button>
+    <div class="runMsg msg" hidden></div>
+    <div class="runOut"></div>
+  </div>
 </section>

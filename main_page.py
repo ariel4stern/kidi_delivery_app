@@ -1,11 +1,18 @@
-"""main_page.py - runs the delivery_distribution website.
+"""main_page.py - runs the delivery_distribution website (and opens a public https link with ngrok).
 
-Local :  python main_page.py            (or: uvicorn main_page:app --reload)
-Public:  set APP_USER + APP_PASSWORD (strongly recommended), then
-         python main_page.py            (or: uvicorn main_page:app --host 0.0.0.0 --port $PORT)
+Run :  python main_page.py
+       -> starts the server AND an ngrok tunnel; the public https link is printed in the console.
+       (running "uvicorn main_page:app" directly starts only the local server, without ngrok)
+
+Put these in the .env file next to this file:
+  NGROK_AUTHTOKEN=your_ngrok_token       (NGROK_AUTH_TOKEN / NGROK_TOKEN are accepted too)
+  APP_USER=admin
+  APP_PASSWORD=your_strong_password      (the site is public - always set your own password)
 
 Environment variables (all optional):
-  HOST          bind address              (default 0.0.0.0)
+  NGROK         0 = do not open the tunnel (local only)      (default 1)
+  NGROK_DOMAIN  your reserved ngrok domain, e.g. name.ngrok-free.dev (default: random link every run)
+  HOST          bind address              (default localhost - IPv4 + IPv6, ngrok reaches it locally)
   PORT          port                      (default 8000)
   RELOAD        1 = auto reload (dev)     (default off)
   APP_USER      basic-auth user           (default "admin")
@@ -34,7 +41,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from a_dal_stores import initialize_stores, get_store
+from a_dal_stores import initialize_stores, get_store, get_store_name
 from b_dal_delivery import initialize_delivery_table, get_distribution_line, update_delivery_day
 from c_dal_drivers import (initialize_drivers, get_drivers_name_ids_status, get_drivers_name_ids,
                            update_driver_available_not, reset_cartoons_count)
@@ -153,7 +160,12 @@ class CountBatch(BaseModel):
 
 @app.get("/api/rows")
 def api_rows():
-    return {"rows": get_all_rows_output() or []}
+    """Tab 1: today's output rows sorted by store number, each with its store name (get_store_name)."""
+    rows = sorted(get_all_rows_output() or [], key=lambda r: r["store_number"])
+    for r in rows:
+        name = get_store_name(int(r["store_number"]))
+        r["store_name"] = str(name).replace("_", " ") if name else ""
+    return {"rows": rows}
 
 
 @app.post("/api/counting/row")
@@ -325,14 +337,20 @@ def api_refresh_both():
 
 # ---------------------------------------------------------------- tab 3 / 4 / 5 api (router functions)
 @app.get("/api/merged")
-def api_merged():
-    """merged_output_tables() -> output_data + output_data_two."""
+def api_merged(only_empty: bool = False):
+    """merged_output_tables() -> output_data + output_data_two.
+    only_empty=true keeps only the rows that have an empty / None cell (the optional 'note' column is ignored,
+    because most notes are empty by design)."""
     try:
         df = merged_output_tables()
     except Exception as e:
         raise HTTPException(500, f"{type(e).__name__}: {e}")
     if df is None or df.empty:
         return {"rows": []}
+    if only_empty:
+        check = df.drop(columns=[c for c in ("note",) if c in df.columns])
+        is_empty = check.apply(lambda col: col.isna() | (col.astype(str).str.strip() == ""))
+        df = df[is_empty.any(axis=1)]
     return {"rows": _records(df)}
 
 
@@ -551,21 +569,119 @@ def manage_call(router: str, func: str, body: dict = Body(default={})):
     return _run(spec[1], body)
 
 
+def _kill_old_ngrok():
+    """Close ngrok agents that are still running (e.g. from a previous run that was stopped hard)."""
+    import subprocess
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["taskkill", "/F", "/IM", "ngrok.exe"], capture_output=True)
+        else:
+            r = subprocess.run(["pkill", "-f", "ngrok"], capture_output=True)
+        return r.returncode == 0                          # True = at least one old ngrok process was closed
+    except Exception:
+        return False
+
+
+def start_ngrok(port: int) -> Optional[str]:
+    """Open an https ngrok tunnel to the local server. Returns the public https url (None = no tunnel).
+    The token is read from the .env file (already loaded above). The server keeps running if ngrok fails."""
+    import time
+    if os.environ.get("NGROK", "1").strip().lower() in ("0", "false", "no", "off"):
+        print("ngrok: disabled (NGROK=0) - local only.")
+        return None
+    token = next((os.environ[k].strip() for k in ("NGROK_AUTHTOKEN", "NGROK_AUTH_TOKEN", "NGROK_TOKEN")
+                  if os.environ.get(k, "").strip()), "")
+    if not token:
+        print("ngrok: no token in .env (NGROK_AUTHTOKEN) - trying the token saved in ngrok.yml.")
+    try:
+        from pyngrok import ngrok
+        from pyngrok.conf import PyngrokConfig
+    except ImportError:
+        print("ngrok: the pyngrok package is missing. Run: pip install pyngrok - local only.")
+        return None
+
+    cfg = PyngrokConfig(auth_token=token or None)         # token for this run only (not saved to ngrok.yml)
+    domain = os.environ.get("NGROK_DOMAIN", "").strip().replace("https://", "").replace("http://", "").strip("/")
+    kill_old = os.environ.get("NGROK_KILL_OLD", "1").strip().lower() not in ("0", "false", "no", "off")
+    # only the port is given: ngrok forwards to localhost:<port>. The server listens on "localhost" (IPv4 and
+    # IPv6), so it does not matter whether Windows resolves localhost to 127.0.0.1 or to [::1].
+    addr = port
+    if kill_old:                                          # clean start: close ngrok agents from earlier runs
+        try:
+            ngrok.kill()
+        except Exception:
+            pass
+        if _kill_old_ngrok():
+            print("ngrok: closed an old ngrok process that was still running on this computer.")
+        else:
+            print("ngrok: no old ngrok process is running on this computer.")
+        time.sleep(1)
+    # agent versions name the reserved-domain option differently -> try each one in turn ("url" = new agents)
+    attempts = [{"url": f"https://{domain}"}, {"domain": domain}, {"hostname": domain}] if domain else []
+    attempts.append({})                                   # last resort: random link
+
+    tunnel, last_error, killed, i = None, None, False, 0
+    while i < len(attempts):
+        opts = attempts[i]
+        try:
+            tunnel = ngrok.connect(addr, "http", pyngrok_config=cfg, **opts)
+            if domain and not opts:
+                print(f"ngrok: reserved domain '{domain}' could not be used - using a random link.")
+            break
+        except Exception as e:
+            last_error = f"{type(e).__name__}: {str(e).strip()[:300]}"
+            if ("already online" in str(e) or "ERR_NGROK_334" in str(e)) and kill_old and not killed:
+                # the domain is held by an old ngrok agent (previous run / manual "ngrok http 8000")
+                killed = True
+                print("ngrok: the domain is already online in another ngrok agent - closing old ngrok "
+                      "processes and trying again (NGROK_KILL_OLD=0 disables this).")
+                try:
+                    ngrok.kill()
+                except Exception:
+                    pass
+                _kill_old_ngrok()
+                time.sleep(2)
+                continue                                  # same option once more
+            i += 1
+    if tunnel is None:
+        print(f"ngrok: could not open the tunnel ({last_error}) - local only.")
+        if last_error and ("already online" in last_error or "ERR_NGROK_334" in last_error):
+            print("ngrok: your ngrok domain is held by an agent that is NOT a process on this computer.\n"
+                  "       Stop it from the ngrok dashboard (Agents / Endpoints page: stop the session or\n"
+                  "       delete the endpoint), or on the other computer / server / Windows service that runs it\n"
+                  "       (Windows service: open a terminal as administrator and run: ngrok service stop).")
+        return None
+    return tunnel.public_url.replace("http://", "https://", 1)
+
+
 if __name__ == "__main__":
     import uvicorn
 
     if not APP_PASSWORD:
         print("WARNING: APP_PASSWORD is not set - the site (including database editing) has NO login. "
               "Set APP_USER / APP_PASSWORD before exposing it publicly.")
-    uvicorn.run(
-        "main_page:app",
-        host=os.environ.get("HOST", "0.0.0.0"),
-        port=int(os.environ.get("PORT", "8000")),
-        reload=os.environ.get("RELOAD", "0") == "1",
-        proxy_headers=True,
-        forwarded_allow_ips="*"
-    )
 
-# http://127.0.0.1:8000 -> local web
-# ngrok command: ngrok http 8000
-# https://catkinate-craftiest-cara.ngrok-free.dev -> ngrok web
+    port = int(os.environ.get("PORT", "8000"))
+    public_url = start_ngrok(port)
+    print("=" * 60)
+    print(f"Local  : http://127.0.0.1:{port}")
+    if public_url:
+        print(f"Public : {public_url}   (login: user '{APP_USER}')")
+    print("=" * 60)
+
+    try:
+        uvicorn.run(
+            "main_page:app",
+            host=os.environ.get("HOST", "localhost"),   # localhost = IPv4 + IPv6, ngrok connects to either
+            port=port,
+            reload=os.environ.get("RELOAD", "0") == "1",
+            proxy_headers=True,          # ngrok sends X-Forwarded-Proto: https
+            forwarded_allow_ips="*"
+        )
+    finally:
+        if public_url:
+            try:
+                from pyngrok import ngrok
+                ngrok.kill()             # close the tunnel when the server stops
+            except Exception:
+                pass
