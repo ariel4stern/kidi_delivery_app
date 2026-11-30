@@ -48,37 +48,53 @@ async function loadDrivers(){                       /* get_drivers_name_ids -> l
   catch(e){els.forEach(x=>x.textContent=e.message)}}
 
 /* ---------- parameter forms (tab 3, 4, 5): list of parameters + one input cell beside each ---------- */
-const TYPE={int:'whole number',float:'number',str:'text',int_list:'numbers, comma separated',str_list:'texts, comma separated',select:'choose'};
+const TYPE={int:'whole number',float:'number',str:'text',int_list:'numbers, with commas between them',str_list:'words, with commas between them',select:'choose one'};
+/* plain-English names for the routers, functions and parameters (the technical name is shown small under the list) */
+const LABEL={a_router_store:'Stores',b_router_delivery:'Delivery days',c_router_drivers:'Drivers',d_router_points:'Store drivers per day (points)',
+  e_router_output_table:"Today's main table",eb_router_output_table_two:"Today's table of stores without a driver",b_dal_delivery:'Delivery days',
+  insert_store:'Add a new store',patch_store:'Change a store',delete_existing_store:'Delete a store',
+  patch_existing_distribution_line:'Change the stores or areas of a day',update_delivery_day:'Add the store to a delivery day',
+  insert_new_driver:'Add a new driver',patch_existing_driver:'Change a driver',delete_existing_driver:'Delete a driver',
+  insert_point:'Give the store a driver for a day',update_day_point:'Change the driver of a store for a day',delete_point:'Remove a store from a day',
+  get_output_data:"Show today's main table",insert_new_output_row:"Add a store to today's main table",
+  patch_output_data:"Change a store in today's main table",delete_output_data_by_number:"Remove a store from today's main table",
+  refresh_output_table_data:"Make today's main table again (deletes all counts)",
+  patch_output_two_data:'Change driver or note',refresh_output_table_data_two:'Empty the table of stores without a driver'};
+const PNAME={store_number:'Store number',store_name:'Store name',store_area:'Area',day:'Day',stores_numbers:'Store numbers',
+  distribution_areas:'Areas',name:'Driver name',phone:'Phone number',driver_id:'Driver id',status:'Status',
+  cartoons_count:'Cartoons to add',max_cartoons:'Most cartoons the driver can take',d_id:'Driver id',point:'Store number',
+  output_number:'Store number',output_count:'Count',note:'Note'};
+const lab=k=>LABEL[k]||k,pn=s=>PNAME[s.name]||s.name;
 function paramsHtml(specs){
-  if(!specs.length)return'<p>This function needs no parameters.</p>';
-  return'<div class="tw"><table><tr><th>Parameter</th><th>Type</th><th>Value</th></tr>'+specs.map((s,i)=>{
+  if(!specs.length)return'<p>Nothing to fill. Just press the button.</p>';
+  return'<div class="tw"><table><tr><th>What</th><th>Type</th><th>Value</th></tr>'+specs.map((s,i)=>{
     let inp;
     if(s.type==='select')inp=`<select data-i="${i}">`+(s.required?'':'<option value=""></option>')+s.options.map(o=>`<option>${esc(o)}</option>`).join('')+'</select>';
     else if(s.type==='int'||s.type==='float')inp=`<input data-i="${i}" type="number" min="0" step="${s.type==='int'?1:'any'}" placeholder="${esc(s.hint)}">`;
     else inp=`<input data-i="${i}" type="text" style="min-width:220px" placeholder="${esc(s.hint)}">`;
-    return`<tr><td><b>${esc(s.name)}${s.required?' *':''}</b></td><td>${esc(TYPE[s.type]||s.type)}</td><td>${inp}</td></tr>`}).join('')+'</table></div>'}
+    return`<tr><td><b>${esc(pn(s))}${s.required?' *':''}</b></td><td>${esc(TYPE[s.type]||s.type)}</td><td>${inp}</td></tr>`}).join('')+'</table></div>'}
 function coerce(s,raw){                              /* text from the cell -> the right JSON value (undefined = left empty) */
   raw=String(raw??'').trim();if(raw==='')return undefined;
   if(s.type==='int'||s.type==='float'){const n=Number(raw);
-    if(!Number.isFinite(n)||(s.type==='int'&&!Number.isInteger(n)))throw new Error(`${s.name} must be ${s.type==='int'?'a whole number':'a number'}.`);return n}
+    if(!Number.isFinite(n)||(s.type==='int'&&!Number.isInteger(n)))throw new Error(`"${pn(s)}" must be ${s.type==='int'?'a whole number':'a number'}.`);return n}
   if(s.type==='int_list'){const a=raw.split(/[\s,]+/).filter(Boolean).map(Number);
-    if(!a.length||a.some(n=>!Number.isInteger(n)))throw new Error(`${s.name} must be whole numbers separated by commas.`);return a}
+    if(!a.length||a.some(n=>!Number.isInteger(n)))throw new Error(`"${pn(s)}" must be whole numbers with commas between them, for example: 1, 3, 5.`);return a}
   if(s.type==='str_list')return raw.split(',').map(x=>x.trim()).filter(Boolean);
   return raw}
 function collect(root,specs){                        /* all cells -> one valid JSON object */
   const body={},missing=[];
   specs.forEach((s,i)=>{const el=$(`[data-i="${i}"]`,root);el.classList.remove('bad');
     let v;try{v=coerce(s,el.value)}catch(e){el.classList.add('bad');throw e}
-    if(v===undefined){if(s.required){el.classList.add('bad');missing.push(s.name)}return}
+    if(v===undefined){if(s.required){el.classList.add('bad');missing.push(pn(s))}return}
     body[s.name]=v});
-  if(missing.length)throw new Error('Fill the required parameter(s): '+missing.join(', ')+'.');
+  if(missing.length)throw new Error('Please fill: '+missing.join(', ')+'.');
   return body}
 function bindRunner(o){                              /* o: paramsEl, btn, msg, out?, get(), ok?(result, body) */
   const draw=()=>{o.paramsEl.innerHTML=paramsHtml(o.get().specs);o.msg.hidden=true;if(o.out)o.out.innerHTML=''};
   o.btn.onclick=async()=>{const f=o.get();
     try{const body=collect(o.paramsEl,f.specs);
       const r=await api(`/api/manage/${f.router}/${f.func}`,body);
-      say(o.msg,o.ok?o.ok(r,body):'Success: '+f.func+' completed.',true);
+      say(o.msg,o.ok?o.ok(r,body):'Done: '+lab(f.func)+'.',true);
       if(o.out)o.out.innerHTML=render(r.result);
       refreshViews()}
     catch(e){say(o.msg,e.message,false);if(o.out)o.out.innerHTML=''}};
@@ -87,11 +103,13 @@ async function initForms(){                          /* every .fnForm box (tab 3
   for(const box of $$('.fnForm')){
     const R=await api('/api/manage/registry/'+box.dataset.tab),hide=box.dataset.hide||'';
     const rs=$('.rSel',box),fs=$('.fSel',box);
-    const fill=()=>{if(rs)fs.innerHTML=Object.keys(R[rs.value]).filter(f=>f!==hide).map(f=>`<option>${f}</option>`).join('')};
-    if(rs)rs.innerHTML=Object.keys(R).map(k=>`<option>${k}</option>`).join('');
-    else fs.innerHTML=Object.entries(R).flatMap(([r,fn])=>Object.keys(fn).map(f=>`<option value="${r}|${f}">${f}</option>`)).join('');
+    const fill=()=>{if(rs)fs.innerHTML=Object.keys(R[rs.value]).filter(f=>f!==hide).map(f=>`<option value="${f}">${esc(lab(f))}</option>`).join('')};
+    if(rs)rs.innerHTML=Object.keys(R).map(k=>`<option value="${k}">${esc(lab(k))}</option>`).join('');
+    else fs.innerHTML=Object.entries(R).flatMap(([r,fn])=>Object.keys(fn).map(f=>`<option value="${r}|${f}">${esc(lab(f))}</option>`)).join('');
     const get=()=>{let r,f;if(rs){r=rs.value;f=fs.value}else[r,f]=fs.value.split('|');return{router:r,func:f,specs:R[r][f]}};
-    const draw=bindRunner({paramsEl:$('.pArea',box),btn:$('.runBtn',box),msg:$('.runMsg',box),out:$('.runOut',box),get});
+    const tech=document.createElement('p');tech.className='tech';$('.row',box).after(tech);   /* technical name, small */
+    const draw0=bindRunner({paramsEl:$('.pArea',box),btn:$('.runBtn',box),msg:$('.runMsg',box),out:$('.runOut',box),get});
+    const draw=()=>{const g=get();tech.textContent='Technical name: '+g.router+'.py -> '+g.func+'()';draw0()};
     if(rs)rs.onchange=()=>{fill();draw()};
     fs.onchange=draw;fill();draw()}}
 async function initPatch2(){                         /* unique function: patch_output_two_data */
@@ -100,8 +118,9 @@ async function initPatch2(){                         /* unique function: patch_o
   const draw=bindRunner({paramsEl:$('#p2Params'),btn:$('#p2Btn'),msg:$('#p2Msg'),
     get:()=>({router:'eb_router_output_table_two',func:'patch_output_two_data',specs}),
     ok:(r,b)=>{const nm=((((r.result||{}).updated_row)||{}).driver_name||('driver '+b.driver_id)),p=[];
-      if(b.driver_id!==undefined)p.push('driver changed to '+nm);if(b.note!==undefined)p.push('note saved');
-      return 'Success: store '+b.output_number+' - '+p.join(' and ')+' (updated in '+((r.result||{}).updated_in||'?')+').'}});
+      if(b.driver_id!==undefined)p.push('the driver is now '+nm);if(b.note!==undefined)p.push('the note was saved');
+      const where=(r.result||{}).updated_in==='output_data'?"today's main table":'the table of stores without a driver';
+      return 'Done: store '+b.output_number+' - '+p.join(' and ')+' (saved in '+where+').'}});
   const close=()=>{pop.style.display='none'};
   open.onclick=()=>{draw();pop.style.display='flex'};
   $('#p2Close').onclick=close;pop.addEventListener('click',e=>{if(e.target===pop)close()});
@@ -112,19 +131,21 @@ function toolbar(){
   const b=id=>$('#'+id);if(!b('btnAvail'))return;
   b('btnAvail').onclick=async()=>{
     const d=(await api('/api/drivers/status')).drivers;
-    modal('Set drivers to available',d.map(x=>`<label><input type="checkbox" value="${x.driver_id}">${esc(x.driver_name)} (id ${x.driver_id}) - ${esc(x.driver_status)}</label>`).join(''),
-      async box=>{const ids=$$('input:checked',box).map(i=>+i.value);if(!ids.length)throw new Error('Choose at least one driver.');
+    modal('Mark drivers as available','<p>Tick the drivers who work today and press Confirm.</p>'+
+      d.map(x=>`<label><input type="checkbox" value="${x.driver_id}">${esc(x.driver_name)} (id ${x.driver_id}) - now: ${esc(String(x.driver_status||'').replace('_',' '))}</label>`).join(''),
+      async box=>{const ids=$$('input:checked',box).map(i=>+i.value);if(!ids.length)throw new Error('Tick at least one driver.');
         return(await api('/api/drivers/set_available',{driver_ids:ids})).detail})};
   b('btnPoint').onclick=async()=>{
     const [p,d]=await Promise.all([api('/api/points/today'),api('/api/drivers/names')]);
-    modal('Change driver of a point ('+p.day+')',
-      '<h4>Point</h4>'+p.points.map(x=>`<label><input type="radio" name="pt" value="${x.point}">Point ${x.point} - now ${esc(x.driver_name)}</label>`).join('')+
-      '<h4>New driver</h4>'+d.drivers.map(x=>`<label><input type="radio" name="dr" value="${x.driver_id}">${esc(x.driver_name)} (id ${x.driver_id})</label>`).join(''),
+    modal("Change a store's driver for today ("+p.day+')','<p>Choose one store, then choose its new driver, and press Confirm.</p>'+
+      '<h4>1. Store</h4>'+(p.points.map(x=>`<label><input type="radio" name="pt" value="${x.point}">Store ${x.point} - driver now: ${esc(x.driver_name)}</label>`).join('')||'<p>No stores have a driver today.</p>')+
+      '<h4>2. New driver</h4>'+d.drivers.map(x=>`<label><input type="radio" name="dr" value="${x.driver_id}">${esc(x.driver_name)} (id ${x.driver_id})</label>`).join(''),
       async box=>{const pt=$('[name=pt]:checked',box),dr=$('[name=dr]:checked',box);
-        if(!pt||!dr)throw new Error('Choose one point and one driver.');
+        if(!pt||!dr)throw new Error('Choose one store and one driver.');
         return(await api('/api/points/change_driver',{point:+pt.value,driver_id:+dr.value})).detail})};
-  b('btnMaint').onclick=()=>modal('Maintenance',
-    '<label><input type="radio" name="mt" value="1">Reset all drivers cartoons count to 0</label><label><input type="radio" name="mt" value="2">Refresh the output tables (output_data + output_data_two)</label>',
+  b('btnMaint').onclick=()=>modal('Reset and refresh','<p>Choose one option and press Confirm.</p>'+
+    '<label><input type="radio" name="mt" value="1">Set the cartoons count of every driver back to 0</label>'+
+    "<label><input type=\"radio\" name=\"mt\" value=\"2\">Start today's counting again (deletes today's counts and drivers in both tables)</label>",
     async box=>{const v=($('[name=mt]:checked',box)||{}).value;if(!v)throw new Error('Choose one option.');
       if(v==='1')return(await api('/api/maintenance/reset_counts',{})).detail;
       const d=(await api('/api/maintenance/refresh_both',{})).detail;
@@ -143,11 +164,11 @@ function check(){const b=$('#btnFinish');if(b)b.classList.toggle('off',locked||e
 async function finish(){
   const m=$('#cntMsg'),e=empty();
   if(e.length){e.forEach(i=>i.classList.add('bad'));e[0].scrollIntoView({block:'center'});e[0].focus();
-    return say(m,'You must fill all cells. If no cartoons left, fill with 0.',false)}
+    return say(m,'Please fill every box. If there are no cartoons or bags, type 0.',false)}
   const rows=$$('#cntBody tr[data-n]').map(tr=>({store_number:+tr.dataset.n,cartoons:+$('.c',tr).value,bags:+$('.g',tr).value,
     note:$('.n',tr).value.trim()||null}));                    /* empty note -> null (None) */
-  try{await api('/api/counting/finish',{rows});locked=true;$$('#cntBody input').forEach(i=>i.disabled=true);check();
-    say(m,'Success You allow to move on',true);refreshViews()}
+  try{const r=await api('/api/counting/finish',{rows});locked=true;$$('#cntBody input').forEach(i=>i.disabled=true);check();
+    say(m,r.detail||'Success! You can move on.',true);refreshViews()}
   catch(x){say(m,x.message,false)}}
 
 /* ---------- tab 2 ---------- */
@@ -159,8 +180,70 @@ async function download(){const m=$('#outMsg');
     a.download=(r.headers.get('content-disposition')||'').match(/filename="?([^";]+)/)?.[1]||'distribution_report.xlsx';a.click();say(m,'Excel file downloaded.',true)}
   catch(e){say(m,e.message,false)}}
 
+/* ---------- tool list: tabs 4, 5, 6 open one at a time, "Back to the tool list" returns here ---------- */
+const TOOLS=['tab4','tab5','tab6'];
+function tools(){
+  const pick=$('#tools');if(!pick)return;
+  const show=(id,scroll=true)=>{                     /* id = a tool to open, null = back to the list */
+    $$('section.tool').forEach(s=>s.hidden=s.id!==id);pick.hidden=!!id;
+    if(id==='tab6')line6Load();
+    if(scroll)(id?$('#'+id):pick).scrollIntoView({block:'start'})};
+  const go=id=>{history.replaceState(null,'','#'+(id||'tools'));show(id)};
+  $$('[data-open]',pick).forEach(b=>b.onclick=()=>go(b.dataset.open));
+  $$('.backBtn').forEach(b=>b.onclick=()=>go(null));
+  const fromHash=()=>{const h=location.hash.slice(1);if(TOOLS.includes(h))show(h);else if(h==='tools')show(null)};
+  addEventListener('hashchange',fromHash);fromHash()}
+
+/* ---------- tab 6: change today's delivery line (3 steps in order + optional rebuild) ---------- */
+const L6={stores:[],old:{}};                         /* old = point -> driver_id before step 2 (to pre-select in step 3) */
+const l6=n=>$('#l6s'+n),l6msg=n=>$('.msg',l6(n));
+function l6step(open){                               /* open = the step that may be used now; steps before it are done */
+  [1,2,3,4].forEach(n=>{const f=l6(n);if(!f)return;f.disabled=n>open&&!(n===1);f.classList.toggle('done',n<open)})}
+async function line6Load(){
+  if(!$('#tab6'))return;
+  try{const d=await api('/api/line/today');
+    $$('.l6Day').forEach(e=>e.textContent=d.day);
+    $('#l6Stores').value=d.stores_numbers.join(', ');$('#l6Areas').value=d.distribution_areas.join(', ');
+    L6.stores=d.stores;d.points.forEach(p=>L6.old[p.point]=p.driver_id);
+    $('.l6Old',l6(2)).innerHTML=d.points.length?table(d.points.map(p=>({store:p.point,driver:p.driver_name,driver_id:p.driver_id})))
+      :'<p>Today has no points now.</p>'}
+  catch(e){say(l6msg(1),e.message,false)}}
+async function line6Rows(){                          /* step 3 table: one row per store of today's line */
+  const [d,dr]=await Promise.all([api('/api/line/today'),api('/api/drivers/names')]);L6.stores=d.stores;
+  const opts=sel=>'<option value="">No driver</option>'+dr.drivers.map(x=>`<option value="${x.driver_id}"${x.driver_id===sel?' selected':''}>${esc(x.driver_name)} (id ${x.driver_id})</option>`).join('');
+  $('#l6Rows').innerHTML=d.stores.length?'<div class="tw"><table><tr><th>Store number</th><th>Store name</th><th>Driver</th></tr>'+
+    d.stores.map(s=>`<tr data-p="${s.store_number}"><td>${s.store_number}</td><td>${esc(s.store_name)}</td><td><select>${opts(L6.old[s.store_number]??null)}</select></td></tr>`).join('')+'</table></div>'
+    :'<p>Today\'s line has no stores. Go back to step 1.</p>'}
+function line6(){
+  if(!$('#tab6'))return;
+  const list=(v,num)=>{v=v.trim();if(!v)return null;const a=v.split(num?/[\s,]+/:',').map(x=>x.trim()).filter(Boolean);
+    if(num&&a.some(x=>!/^\d+$/.test(x)))throw new Error('Store numbers must be whole numbers with commas between them, for example: 1, 3, 5.');
+    return num?a.map(Number):a};
+  $('#l6Save').onclick=async()=>{const m=l6msg(1);
+    try{const body={stores_numbers:list($('#l6Stores').value,true),distribution_areas:list($('#l6Areas').value,false)};
+      if(!body.stores_numbers&&!body.distribution_areas)throw new Error('Fill the store numbers, the areas, or both.');
+      const r=await api('/api/line/patch',body);say(m,r.detail,true);await line6Load();l6step(2)}
+    catch(e){say(m,e.message,false)}};
+  $('#l6Clear').onclick=async()=>{const m=l6msg(2);
+    if(!confirm("Delete all of today's points? You will enter the new ones in step 3."))return;
+    try{const r=await api('/api/line/clear_points',{});say(m,r.detail,true);await line6Rows();l6step(3)}
+    catch(e){say(m,e.message,false)}};
+  $('#l6Insert').onclick=async()=>{const m=l6msg(3);
+    try{const points=$$('#l6Rows tr[data-p]').map(tr=>({point:+tr.dataset.p,driver_id:$('select',tr).value?+$('select',tr).value:null}));
+      if(!points.length)throw new Error("There are no stores to save. Go back to step 1.");
+      const r=await api('/api/line/insert_points',{points});
+      say(m,r.detail+(r.warnings.length?' Note: '+r.warnings.join(' '):''),true);L6.old={};await line6Load();l6step(4);refreshViews()}
+    catch(e){say(m,e.message,false)}};
+  $('#l6Rebuild').onclick=async()=>{const m=l6msg(4);
+    if(!confirm("Make a new counting list from today's line? Counts already entered today will be deleted."))return;
+    try{const r=await api('/api/maintenance/refresh_both',{});say(m,'Done: '+r.detail,true);
+      locked=false;const c=$('#cntMsg');if(c)c.hidden=true;await loadRows();refreshViews();l6step(5)}
+    catch(e){say(m,e.message,false)}};
+  l6step(1)}
+
 document.addEventListener('DOMContentLoaded',()=>{
   sky();toolbar();$('#btnFinish')&&($('#btnFinish').onclick=finish);
   $('#btnDl')&&($('#btnDl').onclick=download);$('#btnRef')&&($('#btnRef').onclick=loadOut);
   loadRows().catch(()=>{});loadOut();loadDrivers();loadMerged();
+  line6();tools();
   initForms().catch(e=>console.error(e));initPatch2().catch(e=>console.error(e))});

@@ -123,8 +123,7 @@ def insert_new_day_point(d_id: int | None ,day: str ,point: int) -> Dict[str ,An
                 'SELECT driver_name FROM drivers WHERE driver_id = ?',
                 (d_id,)
             ).fetchone()
-            print(driver[0])
-            if driver is None:
+            if driver is None:      # check BEFORE using driver[0] (an unknown id used to crash here)
                 return 0
 
             query = '''

@@ -35,6 +35,14 @@ if str(BASE) not in sys.path:          # modules are imported by name, keep them
     sys.path.insert(0, str(BASE))
 os.chdir(DATA_DIR)                     # the DAL files use a relative DB name; f_functions uses os.getcwd()
 
+# The DAL files print Hebrew names. On a Windows console that is not UTF-8 such a print() raises
+# UnicodeEncodeError and breaks the request -> print in UTF-8 and never fail on a character.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 import pandas as pd
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -47,7 +55,7 @@ from b_dal_delivery import initialize_delivery_table, get_distribution_line, upd
 from c_dal_drivers import (initialize_drivers, get_drivers_name_ids_status, get_drivers_name_ids,
                            update_driver_available_not, reset_cartoons_count)
 from d_dal_points import (initialize_point_distributions, get_all_dist_point,
-                          update_day_point as dal_update_day_point)
+                          update_day_point as dal_update_day_point, clear_day_point, insert_day_points_arr)
 from e_dal_output_table import (initialize_output_table, get_all_rows_output, get_row_output,
                                 update_output_count_driver_null, get_connection, get_current_day)
 from eb_dal_output_table_two import create_output_table_two
@@ -168,11 +176,12 @@ SHELL = """<!doctype html><html lang="en" data-device="__DEVICE__"><head><meta c
 <meta name="theme-color" content="#ffa94d"><title>Delivery Distribution</title>
 <link rel="stylesheet" href="/static/style.css"><script src="/static/common.js"></script></head>
 <body><div id="sky"></div>
-<nav class="tabs"><a href="/" class="home">&#8962; Welcome</a><a href="#tab1">Cartoons Counting</a>__DESKTOP_NAV__</nav>
+<nav class="tabs"><a href="/" class="home">&#8962; Home</a><a href="#tab1">Count cartoons</a>__DESKTOP_NAV__</nav>
 <main>__TABS__</main></body></html>"""
 
-TAB_FILES = ("tab1_counting.html", "tab2_save_print.html", "tab3_database.html",
-             "tab4_new_store.html", "tab5_new_driver.html")
+# tools_chooser.html = the "choose a tool" step at the bottom of the page; tabs 4, 5, 6 stay hidden until chosen
+TAB_FILES = ("tab1_counting.html", "tab2_save_print.html", "tab3_database.html", "tools_chooser.html",
+             "tab4_new_store.html", "tab5_new_driver.html", "tab6_change_line.html")
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -181,8 +190,8 @@ def welcome(request: Request):
     return _tpl("welcome.html").replace('<html lang="en">', f'<html lang="en" data-device="{device}">', 1)
 
 
-DESKTOP_NAV = ('<a href="#tab2">Save as Excel</a><a href="#tab3">Updating DataBase</a>'
-               '<a href="#tab4">Sign a new store</a><a href="#tab5">Insert new driver</a>')
+DESKTOP_NAV = ('<a href="#tab2">Download Excel</a><a href="#tab3">Edit the database</a>'
+               '<a href="#tools">More tools</a>')
 DESKTOP_ONLY = re.compile(r"<!--DESKTOP_ONLY_START-->.*?<!--DESKTOP_ONLY_END-->", re.S)
 
 
@@ -275,7 +284,7 @@ def api_count_finish(batch: CountBatch):
         moved = insert_to_output_two_all_null() or 0
     except Exception as e:
         raise HTTPException(500, f"Saving the unallocated stores to output_data_two failed: {type(e).__name__}: {e}")
-    return {"detail": "Success You allow to move on", "moved_to_output_two": moved}
+    return {"detail": "Success! The counts are saved and the drivers are assigned. You can move on.", "moved_to_output_two": moved}
 
 
 # ---------------------------------------------------------------- tab 2 api (result + excel)
@@ -390,6 +399,132 @@ def api_refresh_both():
     except sqlite3.Error as e:
         raise HTTPException(400, f"Database error: {e}")
     return {"detail": "; ".join(parts) + "."}
+
+
+# ---------------------------------------------------------------- tab 6 api (change today's delivery line)
+# The 3 steps run in this order and always on TODAY (get_current_day()):
+#   1) patch_existing_distribution_line  (b_router_delivery)  - today's stores / areas
+#   2) clear_day_point(today)            (d_dal_points)       - remove today's old points
+#   3) insert_day_points_arr(points)     (d_dal_points)       - save the new points (it always uses today)
+# Step 3 refuses to run while today still has points, so step 2 cannot be skipped (no duplicate points:
+# point_distributions has no UNIQUE(day, point), the database itself would accept duplicates).
+class LinePatch(BaseModel):
+    stores_numbers: Optional[List[int]] = None        # None = keep what is saved now
+    distribution_areas: Optional[List[str]] = None
+
+
+class PointDriver(BaseModel):
+    point: int = Field(..., gt=0)                     # the store number
+    driver_id: Optional[int] = Field(None, gt=0)      # None = no driver (database default: driver 5 'nobody')
+
+
+class PointsBatch(BaseModel):
+    points: List[PointDriver] = Field(..., min_length=1)
+
+
+def _today_points(day: str) -> list:
+    return [r for r in (get_all_dist_point() or []) if r["day"] == day]
+
+
+def _line_or_404(day: str) -> dict:
+    line = get_distribution_line(day)
+    if line is None:
+        raise HTTPException(404, f"There is no delivery line for {day} in the database.")
+    return line
+
+
+@app.get("/api/line/today")
+def api_line_today():
+    """Today's line (stores + areas), each store with its name and its current driver point."""
+    today = get_current_day()
+    line = _line_or_404(today)
+    points = _today_points(today)
+    by_point = {int(p["point"]): p for p in points}
+    stores = []
+    for n in line["stores_numbers"]:
+        name, p = get_store_name(int(n)), by_point.get(int(n))
+        stores.append({"store_number": n, "store_name": str(name).replace("_", " ") if name else "",
+                       "driver_id": p["driver_id"] if p else None, "driver_name": p["driver_name"] if p else None})
+    return {"day": today, "stores_numbers": line["stores_numbers"],
+            "distribution_areas": line["distribution_areas"], "stores": stores, "points": points}
+
+
+@app.post("/api/line/patch")
+def api_line_patch(body: LinePatch):
+    """Step 1: patch_existing_distribution_line with day = today (the user cannot pick another day here)."""
+    today = get_current_day()
+    stores = list(dict.fromkeys(body.stores_numbers)) if body.stores_numbers else None     # drop repeats
+    areas = [a.strip() for a in body.distribution_areas if a.strip()] if body.distribution_areas else None
+    if not stores and not areas:
+        raise HTTPException(400, "Fill the store numbers, the areas, or both. Nothing was changed.")
+    unknown = [n for n in (stores or []) if get_store(n) is None]
+    if unknown:
+        raise HTTPException(404, f"These store numbers do not exist yet: {unknown}. "
+                                 "Add them first with the tool 'Sign a new store'.")
+    res = r_deliv.patch_existing_distribution_line(
+        r_deliv.PatchDistributionLine(day=today, stores_numbers=stores, distribution_areas=areas))
+    line = res["distribution line updated"]
+    return {"detail": f"Step 1 done: {today}'s line now has {len(line['stores_numbers'])} store(s).",
+            "day": today, "line": line}
+
+
+@app.post("/api/line/clear_points")
+def api_line_clear_points():
+    """Step 2: clear_day_point(today). A day that already has no points is not an error (nothing to remove)."""
+    today = get_current_day()
+    had = len(_today_points(today))
+    try:
+        done = clear_day_point(today)
+    except sqlite3.Error as e:
+        raise HTTPException(400, f"Database error: {e}")
+    if not done and had:
+        raise HTTPException(500, f"The points of {today} could not be removed.")
+    detail = (f"Step 2 done: {had} old point(s) of {today} were removed." if done
+              else f"Step 2 done: {today} had no points, so there was nothing to remove.")
+    return {"detail": detail, "removed": had}
+
+
+@app.post("/api/line/insert_points")
+def api_line_insert_points(body: PointsBatch):
+    """Step 3: insert_day_points_arr(points) - it always writes to today.
+    Everything is checked BEFORE writing, because insert_day_points_arr stops in the middle on the first bad row
+    (the rows before it stay saved) and insert_new_day_point crashes on an unknown driver id."""
+    today = get_current_day()
+    if _today_points(today):
+        raise HTTPException(409, f"{today} still has old points. Do step 2 (remove today's points) first.")
+    numbers = [p.point for p in body.points]
+    repeated = sorted({n for n in numbers if numbers.count(n) > 1})
+    if repeated:
+        raise HTTPException(400, f"Each store can have only one driver. These stores appear more than once: {repeated}.")
+    known = {int(d["driver_id"]) for d in (get_drivers_name_ids() or [])}
+    bad = sorted({p.driver_id for p in body.points if p.driver_id is not None and p.driver_id not in known})
+    if bad:
+        raise HTTPException(404, f"These driver ids do not exist: {bad}. Check the drivers table below.")
+
+    line_stores = {int(n) for n in _line_or_404(today)["stores_numbers"]}
+    # "No driver" rows are NOT saved as points: the table default is driver 5 'nobody', which does not exist in
+    # the drivers table -> the foreign key rejects it. For the allocation "no point" == "no driver" (same result).
+    with_driver = [{"driver_id": p.driver_id, "point": p.point} for p in body.points if p.driver_id is not None]
+    numbers = [d["point"] for d in with_driver]
+    try:
+        ok = insert_day_points_arr(with_driver)
+    except Exception as e:
+        ok, why = False, f"{type(e).__name__}: {e}"
+    else:
+        why = "a point could not be saved"
+    if not ok:
+        clear_day_point(today)              # undo the rows that were saved before the failure -> back to step 3
+        raise HTTPException(500, f"The points were not saved ({why}). Nothing was kept - fix it and try step 3 again.")
+
+    warnings = []
+    not_in_line = sorted(set(numbers) - line_stores)
+    no_point = sorted(line_stores - set(numbers))
+    if not_in_line:
+        warnings.append(f"These points are not in today's line: {not_in_line}.")
+    if no_point:
+        warnings.append(f"These stores of today's line have no driver today: {no_point}.")
+    return {"detail": f"Step 3 done: {len(numbers)} store(s) got a driver for {today}.",
+            "warnings": warnings, "points": _today_points(today)}
 
 
 # ---------------------------------------------------------------- tab 3 / 4 / 5 api (router functions)
@@ -507,7 +642,7 @@ F_INSERT_STORE = ([P("store_number", "int", True, "e.g. 100"), P("store_name", "
                   lambda x: r_store.insert_store(r_store.Store(**x)))
 F_UPDATE_DAY = ([P("day", "select", True, "", DAYS), P("store_number", "int", True, "store to add to that day")],
                 _update_day)
-F_INSERT_POINT = ([P("d_id", "int", False, "driver id (empty = nobody)"), P("day", "select", True, "", DAYS),
+F_INSERT_POINT = ([P("d_id", "int", False, "driver id (leave empty = no driver)"), P("day", "select", True, "", DAYS),
                    P("point", "int", True, "the store number")],
                   lambda x: r_pts.insert_point(r_pts.Point(**x)))
 F_INSERT_DRIVER = ([P("name", "str", True, "driver name"), P("phone", "str", True, "9-10 digits")],

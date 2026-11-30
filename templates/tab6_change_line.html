@@ -1,0 +1,51 @@
+<section id="tab6" class="tool" hidden>
+  <div class="head"><h2>Change today's delivery line</h2><button class="backBtn">&#8592; Back to the tool list</button></div>
+  <p>Use this when today's route changes. It only changes <b>today</b> (<b class="l6Day">...</b>).
+     Do the 3 steps in order. Each step opens when the step before it is done.</p>
+
+  <!-- step 1: patch_existing_distribution_line (b_router_delivery) -->
+  <fieldset class="step" id="l6s1">
+    <legend>Step 1 - Choose today's stores</legend>
+    <p>The boxes show what is saved now. Change them and press <b>Save today's stores</b>.
+       If you empty a box, that part stays as it is.</p>
+    <div class="tw"><table>
+      <tr><th>What</th><th>Value</th></tr>
+      <tr><td><b>Store numbers</b></td><td><input id="l6Stores" type="text" style="min-width:320px" placeholder="for example: 1, 3, 5"></td></tr>
+      <tr><td><b>Areas</b> (optional)</td><td><input id="l6Areas" type="text" style="min-width:320px" placeholder="for example: north, center"></td></tr>
+    </table></div>
+    <button id="l6Save">Save today's stores</button>
+    <div class="msg" hidden></div>
+  </fieldset>
+
+  <!-- step 2: clear_day_point(today) (d_dal_points) -->
+  <fieldset class="step" id="l6s2" disabled>
+    <legend>Step 2 - Remove today's old points</legend>
+    <p>A "point" means: this store, today, goes with this driver. This step deletes all of today's points,
+       so you can enter the new ones in step 3. The table below shows what will be deleted.</p>
+    <div class="l6Old"></div>
+    <button id="l6Clear">Remove today's points</button>
+    <div class="msg" hidden></div>
+  </fieldset>
+
+  <!-- step 3: insert_day_points_arr(points_drivers) (d_dal_points) -->
+  <fieldset class="step" id="l6s3" disabled>
+    <legend>Step 3 - Choose a driver for each store</legend>
+    <p>There is one row for every store from step 1. The driver it had before is already selected.
+       Choose <b>No driver</b> if nobody should take that store today.</p>
+    <div id="l6Rows"></div>
+    <button id="l6Insert">Save the drivers</button>
+    <div class="msg" hidden></div>
+  </fieldset>
+
+  <!-- optional: rebuild today's counting list so tab 1 shows the new stores -->
+  <fieldset class="step" id="l6s4" disabled>
+    <legend>Last step (optional) - Update the counting list</legend>
+    <p>The <b>Count cartoons</b> tab still shows the old list of stores. Press this button to make a new list from today's line.
+       <b>Warning:</b> any counts already entered today will be deleted.</p>
+    <button id="l6Rebuild">Make a new counting list</button>
+    <div class="msg" hidden></div>
+  </fieldset>
+
+  <h4>Drivers (name and id)</h4>
+  <div class="drvTable"></div>
+</section>

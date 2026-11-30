@@ -1,10 +1,11 @@
 <section id="tab3">
-  <h2>Updating DataBase</h2>
+  <h2>Edit the database</h2>
 
   <!-- ===== unique function: patch_output_two_data (first) ===== -->
-  <h3>Change driver of a row in output_data_two</h3>
+  <h3>Change the driver or note of a store</h3>
+  <p>Use this for stores that did not get a driver (see the table "Stores with missing details" below).</p>
   <div class="row">
-    <button id="p2Open">Change driver (patch_output_two_data)</button>
+    <button id="p2Open">Change driver or note</button>
   </div>
   <h4>Drivers (name and id)</h4>
   <div class="drvTable"></div>
@@ -12,27 +13,28 @@
   <!-- pop-up (hidden until the unique button is clicked) -->
   <div id="p2Pop" class="ov" style="display:none">
     <div class="box">
-      <h3>patch_output_two_data</h3>
-      <p>Fill the store number (* = required) and then the new driver, the new note, or both. A field left empty keeps its current value. The store count is not changed. The update is tried first in output_data_two, and if that fails, in output_data; if both fail, the details of both errors are shown here.</p>
+      <h3>Change driver or note</h3>
+      <p>Type the store number (it must be filled). Then type the new driver id, a new note, or both.
+         An empty box keeps what is saved now. The count of the store does not change.</p>
       <div id="p2Params"></div>
       <h4>Drivers (name and id)</h4>
       <div class="drvTable"></div>
       <div id="p2Msg" class="msg" hidden></div>
       <div class="row">
-        <button id="p2Btn">Confirm and update</button>
+        <button id="p2Btn">Confirm and save</button>
         <button id="p2Close">Close</button>
       </div>
     </div>
   </div>
 
   <!-- DataFrame from merged_output_tables(): only rows with empty cells, refreshed after every action -->
-  <h4>Rows with empty cells (output_data + output_data_two)</h4>
+  <h4>Stores with missing details (from both of today's tables)</h4>
   <div id="mrgTable"></div>
   <hr>
 
   <!-- ===== router functions (second) ===== -->
-  <h3>Router functions</h3>
-  <p>Choose a router and a function, fill the values next to each parameter (* = required) and press Confirm and run.</p>
+  <h3>All database actions</h3>
+  <p>1) Choose what to work on. 2) Choose an action. 3) Fill the boxes (* = must be filled). 4) Press <b>Confirm and run</b>.</p>
 
   <div class="fnForm" data-tab="tab3" data-hide="patch_output_two_data">
     <div class="row"><select class="rSel"></select><select class="fSel"></select></div>
