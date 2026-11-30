@@ -202,9 +202,32 @@ def update_day_point(d_id,day,point) -> int | Dict[str,Any] | None :
 
 def delete_day_point(day:str,point:int) -> bool :
     query = '''
-    DELETE FROM point_distibutions WHERE day = ? AND point = ?'''
+    DELETE FROM point_distributions WHERE day = ? AND point = ?'''
     with get_connection() as conn:
         cursor = conn.execute(query, (day, point))
         return cursor.rowcount > 0
+
+def clear_day_point(day:str) -> bool :
+    query = '''
+    DELETE FROM point_distributions WHERE day = ?;'''
+    with get_connection() as conn:
+        cursor = conn.execute(query, (day,))
+        if cursor.rowcount == 0:
+            return False
+        return True
+
+def insert_day_points_arr(points_drivers:List[Dict[str,Any]]) -> bool :
+    today = get_current_day()
+    for d in points_drivers:
+        driver_id = d['driver_id']
+        point = d['point']
+        inserted = insert_new_day_point(driver_id,today,point)
+        if isinstance(inserted, dict) :
+            continue
+        else:
+            return False
+    return True
+
+
 
 

@@ -1,3 +1,10 @@
+/* ---------- phone detection (the server decides; this only catches phones using "Request desktop site") ---------- */
+(function(){
+  const phone=matchMedia('(pointer:coarse) and (hover:none)').matches&&Math.min(screen.width,screen.height)<600;
+  if(!phone||/(?:^|;\s*)device=phone/.test(document.cookie))return;
+  document.cookie='device=phone; path=/; max-age=31536000; SameSite=Lax';
+  /* reload once so the server sends the phone version (only if the cookie was really saved -> no reload loop) */
+  if(/(?:^|;\s*)device=phone/.test(document.cookie)&&document.documentElement.dataset.device!=='phone')location.reload()})();
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function api(u,body,method){

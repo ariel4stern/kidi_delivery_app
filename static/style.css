@@ -32,5 +32,7 @@ th,td{border:1px solid #0003;padding:7px 10px;text-align:left;white-space:nowrap
 .hero h1{font-size:clamp(3rem,16vw,7rem);letter-spacing:.06em;margin:0 0 .2em;animation:glow 4s ease-in-out infinite alternate}
 @keyframes glow{to{text-shadow:0 0 28px #ff7a4d}}
 .hero button{font-size:1.2rem;padding:14px 34px}
+.step{border:2px solid #0003;border-radius:14px;padding:12px 14px;margin:14px 0;background:#fff8}
+code{background:#0001;border-radius:6px;padding:1px 6px}
 @media(max-width:600px){main{padding:8px}section,.card{padding:12px}th,td{padding:6px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}

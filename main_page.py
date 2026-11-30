@@ -21,6 +21,7 @@ Environment variables (all optional):
 """
 import base64
 import os
+import re
 import secrets
 import sqlite3
 import sys
@@ -86,6 +87,51 @@ for r in (r_store.stores_router, r_deliv.delivery_router, r_drv.drivers_router,
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
+# ---------------------------------------------------------------- phone / computer detection
+# On a phone ONLY tab 1 (Cartoons Counting) works. Everything else is computer-only.
+PHONE_UA = re.compile(r"iphone|ipod|android.+mobile|windows phone|iemobile|blackberry|opera mini|\bmobi", re.I)
+
+# the only paths a phone may use: welcome page, the app page, static files, health, and tab 1's own api
+PHONE_ALLOWED_EXACT = {"/", "/app", "/healthz", "/api/rows"}
+PHONE_ALLOWED_PREFIX = ("/static/", "/api/counting/")
+
+# False = the toolbar of tab 1 (set drivers available / change point driver / maintenance) is computer-only.
+# Set to True to also give the toolbar to phones (its api paths are then allowed too).
+PHONE_KEEP_TOOLBAR = False
+PHONE_TOOLBAR_PREFIX = ("/api/drivers/", "/api/points/", "/api/maintenance/")
+
+
+def is_phone(request: Request) -> bool:
+    """True when the request comes from a phone.
+    1) Client hint header sent by Chrome/Edge on phones ("?1" = mobile)
+    2) the User-Agent
+    3) the 'device=phone' cookie that common.js sets on touch-only small screens
+       (catches phones that use 'Request desktop site')."""
+    if request.headers.get("sec-ch-ua-mobile", "").strip() == "?1":
+        return True
+    if PHONE_UA.search(request.headers.get("user-agent", "")):
+        return True
+    return request.cookies.get("device") == "phone"
+
+
+def phone_may_use(path: str) -> bool:
+    if path in PHONE_ALLOWED_EXACT or path.startswith(PHONE_ALLOWED_PREFIX):
+        return True
+    return PHONE_KEEP_TOOLBAR and path.startswith(PHONE_TOOLBAR_PREFIX)
+
+
+@app.middleware("http")
+async def phone_guard(request: Request, call_next):
+    """Server-side lock: a phone cannot reach any page, api or router except tab 1 (not only hidden in the UI)."""
+    if is_phone(request) and not phone_may_use(request.url.path):
+        if request.url.path.startswith(("/api/", "/stores", "/delivery", "/drivers", "/points",
+                                        "/output_data", "/docs", "/redoc", "/openapi.json")):
+            return JSONResponse({"ok": False, "detail": "This function is available only on a computer."},
+                                status_code=403)
+        return Response("This page is available only on a computer.", status_code=403)
+    return await call_next(request)
+
+
 # ---------------------------------------------------------------- public server: login + health
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
@@ -117,14 +163,12 @@ def _tpl(name: str) -> str:
     return (BASE / "templates" / name).read_text(encoding="utf-8")
 
 
-SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+SHELL = """<!doctype html><html lang="en" data-device="__DEVICE__"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#ffa94d"><title>Delivery Distribution</title>
 <link rel="stylesheet" href="/static/style.css"><script src="/static/common.js"></script></head>
 <body><div id="sky"></div>
-<nav class="tabs"><a href="/" class="home">&#8962; Welcome</a><a href="#tab1">Cartoons Counting</a>
-<a href="#tab2">Save as Excel</a><a href="#tab3">Updating DataBase</a>
-<a href="#tab4">Sign a new store</a><a href="#tab5">Insert new driver</a></nav>
+<nav class="tabs"><a href="/" class="home">&#8962; Welcome</a><a href="#tab1">Cartoons Counting</a>__DESKTOP_NAV__</nav>
 <main>__TABS__</main></body></html>"""
 
 TAB_FILES = ("tab1_counting.html", "tab2_save_print.html", "tab3_database.html",
@@ -132,13 +176,26 @@ TAB_FILES = ("tab1_counting.html", "tab2_save_print.html", "tab3_database.html",
 
 
 @app.get("/", response_class=HTMLResponse)
-def welcome():
-    return _tpl("welcome.html")
+def welcome(request: Request):
+    device = "phone" if is_phone(request) else "desktop"
+    return _tpl("welcome.html").replace('<html lang="en">', f'<html lang="en" data-device="{device}">', 1)
+
+
+DESKTOP_NAV = ('<a href="#tab2">Save as Excel</a><a href="#tab3">Updating DataBase</a>'
+               '<a href="#tab4">Sign a new store</a><a href="#tab5">Insert new driver</a>')
+DESKTOP_ONLY = re.compile(r"<!--DESKTOP_ONLY_START-->.*?<!--DESKTOP_ONLY_END-->", re.S)
 
 
 @app.get("/app", response_class=HTMLResponse)
-def landing():
-    return SHELL.replace("__TABS__", "".join(_tpl(n) for n in TAB_FILES))
+def landing(request: Request):
+    if is_phone(request):                 # phone: tab 1 only (toolbar removed unless PHONE_KEEP_TOOLBAR)
+        tab1 = _tpl(TAB_FILES[0])
+        if not PHONE_KEEP_TOOLBAR:
+            tab1 = DESKTOP_ONLY.sub("", tab1)
+        return SHELL.replace("__DEVICE__", "phone").replace("__DESKTOP_NAV__", "").replace("__TABS__", tab1)
+    tabs = "".join(_tpl(n).replace("<!--DESKTOP_ONLY_START-->", "").replace("<!--DESKTOP_ONLY_END-->", "")
+                   for n in TAB_FILES)
+    return SHELL.replace("__DEVICE__", "desktop").replace("__DESKTOP_NAV__", DESKTOP_NAV).replace("__TABS__", tabs)
 
 
 def _records(df: pd.DataFrame):
