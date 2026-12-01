@@ -10,9 +10,14 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 async function api(u,body,method){
   const o={method:method||(body!==undefined?'POST':'GET'),headers:{}};
   if(body!==undefined){o.headers['Content-Type']='application/json';o.body=JSON.stringify(body)}
-  const r=await fetch(u,o);let d={};try{d=await r.json()}catch(e){}
-  if(!r.ok||d.ok===false){let t=d.detail;if(t&&typeof t!=='string')t=JSON.stringify(t);throw new Error(t||r.statusText)}
+  let r;try{r=await fetch(u,o)}catch(e){throw new Error('אין חיבור לשרת. בדוק את האינטרנט ונסה שוב.')}
+  let d={};try{d=await r.json()}catch(e){}
+  if(!r.ok||d.ok===false){let t=d.detail;if(t&&typeof t!=='string')t=JSON.stringify(t);throw new Error(t||heStatus(r.status))}
   return d}
+function heStatus(c){                                 /* Hebrew text for an HTTP error without a message */
+  return({401:'נדרשת כניסה מחדש עם שם משתמש וסיסמה. רענן את הדף.',403:'הפעולה הזו זמינה רק במחשב.',
+    404:'הנתון המבוקש לא נמצא.',422:'הנתונים שהוזנו לא תקינים.',500:'אירעה שגיאה בשרת. נסה שוב.',
+    502:'השרת לא זמין כרגע. נסה שוב בעוד רגע.',503:'השרת לא זמין כרגע. נסה שוב בעוד רגע.'})[c]||('הפעולה נכשלה (קוד '+c+').')}
 function say(el,t,ok){el.className='msg '+(ok?'ok':'err');el.textContent=t;el.hidden=false;if(el.scrollIntoView)el.scrollIntoView({block:'nearest'})}
 const cell=v=>v&&typeof v==='object'?JSON.stringify(v):v;
 function table(rows){if(!rows||!rows.length)return'<p>No rows.</p>';const k=Object.keys(rows[0]);
@@ -76,9 +81,9 @@ function paramsHtml(specs){
 function coerce(s,raw){                              /* text from the cell -> the right JSON value (undefined = left empty) */
   raw=String(raw??'').trim();if(raw==='')return undefined;
   if(s.type==='int'||s.type==='float'){const n=Number(raw);
-    if(!Number.isFinite(n)||(s.type==='int'&&!Number.isInteger(n)))throw new Error(`"${pn(s)}" must be ${s.type==='int'?'a whole number':'a number'}.`);return n}
+    if(!Number.isFinite(n)||(s.type==='int'&&!Number.isInteger(n)))throw new Error(`"${pn(s)}" צריך להיות ${s.type==='int'?'מספר שלם':'מספר'}.`);return n}
   if(s.type==='int_list'){const a=raw.split(/[\s,]+/).filter(Boolean).map(Number);
-    if(!a.length||a.some(n=>!Number.isInteger(n)))throw new Error(`"${pn(s)}" must be whole numbers with commas between them, for example: 1, 3, 5.`);return a}
+    if(!a.length||a.some(n=>!Number.isInteger(n)))throw new Error(`"${pn(s)}" צריך להיות מספרים שלמים עם פסיקים ביניהם, לדוגמה: 1, 3, 5.`);return a}
   if(s.type==='str_list')return raw.split(',').map(x=>x.trim()).filter(Boolean);
   return raw}
 function collect(root,specs){                        /* all cells -> one valid JSON object */
@@ -87,14 +92,14 @@ function collect(root,specs){                        /* all cells -> one valid J
     let v;try{v=coerce(s,el.value)}catch(e){el.classList.add('bad');throw e}
     if(v===undefined){if(s.required){el.classList.add('bad');missing.push(pn(s))}return}
     body[s.name]=v});
-  if(missing.length)throw new Error('Please fill: '+missing.join(', ')+'.');
+  if(missing.length)throw new Error('חובה למלא: '+missing.join(', ')+'.');
   return body}
 function bindRunner(o){                              /* o: paramsEl, btn, msg, out?, get(), ok?(result, body) */
   const draw=()=>{o.paramsEl.innerHTML=paramsHtml(o.get().specs);o.msg.hidden=true;if(o.out)o.out.innerHTML=''};
   o.btn.onclick=async()=>{const f=o.get();
     try{const body=collect(o.paramsEl,f.specs);
       const r=await api(`/api/manage/${f.router}/${f.func}`,body);
-      say(o.msg,o.ok?o.ok(r,body):'Done: '+lab(f.func)+'.',true);
+      say(o.msg,o.ok?o.ok(r,body):'הפעולה בוצעה בהצלחה.',true);
       if(o.out)o.out.innerHTML=render(r.result);
       refreshViews()}
     catch(e){say(o.msg,e.message,false);if(o.out)o.out.innerHTML=''}};
@@ -117,10 +122,10 @@ async function initPatch2(){                         /* unique function: patch_o
   const specs=(await api('/api/manage/registry/tab3')).eb_router_output_table_two.patch_output_two_data,pop=$('#p2Pop');
   const draw=bindRunner({paramsEl:$('#p2Params'),btn:$('#p2Btn'),msg:$('#p2Msg'),
     get:()=>({router:'eb_router_output_table_two',func:'patch_output_two_data',specs}),
-    ok:(r,b)=>{const nm=((((r.result||{}).updated_row)||{}).driver_name||('driver '+b.driver_id)),p=[];
-      if(b.driver_id!==undefined)p.push('the driver is now '+nm);if(b.note!==undefined)p.push('the note was saved');
-      const where=(r.result||{}).updated_in==='output_data'?"today's main table":'the table of stores without a driver';
-      return 'Done: store '+b.output_number+' - '+p.join(' and ')+' (saved in '+where+').'}});
+    ok:(r,b)=>{const nm=((((r.result||{}).updated_row)||{}).driver_name||('נהג '+b.driver_id)),p=[];
+      if(b.driver_id!==undefined)p.push('הנהג עכשיו הוא '+nm);if(b.note!==undefined)p.push('ההערה נשמרה');
+      const where=(r.result||{}).updated_in==='output_data'?'בטבלה הראשית של היום':'בטבלת החנויות בלי נהג';
+      return 'בוצע: חנות '+b.output_number+' - '+p.join(' ו')+' (נשמר '+where+').'}});
   const close=()=>{pop.style.display='none'};
   open.onclick=()=>{draw();pop.style.display='flex'};
   $('#p2Close').onclick=close;pop.addEventListener('click',e=>{if(e.target===pop)close()});
@@ -133,7 +138,7 @@ function toolbar(){
     const d=(await api('/api/drivers/status')).drivers;
     modal('Mark drivers as available','<p>Tick the drivers who work today and press Confirm.</p>'+
       d.map(x=>`<label><input type="checkbox" value="${x.driver_id}">${esc(x.driver_name)} (id ${x.driver_id}) - now: ${esc(String(x.driver_status||'').replace('_',' '))}</label>`).join(''),
-      async box=>{const ids=$$('input:checked',box).map(i=>+i.value);if(!ids.length)throw new Error('Tick at least one driver.');
+      async box=>{const ids=$$('input:checked',box).map(i=>+i.value);if(!ids.length)throw new Error('סמן לפחות נהג אחד.');
         return(await api('/api/drivers/set_available',{driver_ids:ids})).detail})};
   b('btnPoint').onclick=async()=>{
     const [p,d]=await Promise.all([api('/api/points/today'),api('/api/drivers/names')]);
@@ -141,16 +146,28 @@ function toolbar(){
       '<h4>1. Store</h4>'+(p.points.map(x=>`<label><input type="radio" name="pt" value="${x.point}">Store ${x.point} - driver now: ${esc(x.driver_name)}</label>`).join('')||'<p>No stores have a driver today.</p>')+
       '<h4>2. New driver</h4>'+d.drivers.map(x=>`<label><input type="radio" name="dr" value="${x.driver_id}">${esc(x.driver_name)} (id ${x.driver_id})</label>`).join(''),
       async box=>{const pt=$('[name=pt]:checked',box),dr=$('[name=dr]:checked',box);
-        if(!pt||!dr)throw new Error('Choose one store and one driver.');
+        if(!pt||!dr)throw new Error('בחר חנות אחת ונהג אחד.');
         return(await api('/api/points/change_driver',{point:+pt.value,driver_id:+dr.value})).detail})};
   b('btnMaint').onclick=()=>modal('Reset and refresh','<p>Choose one option and press Confirm.</p>'+
     '<label><input type="radio" name="mt" value="1">Set the cartoons count of every driver back to 0</label>'+
-    "<label><input type=\"radio\" name=\"mt\" value=\"2\">Start today's counting again (deletes today's counts and drivers in both tables)</label>",
-    async box=>{const v=($('[name=mt]:checked',box)||{}).value;if(!v)throw new Error('Choose one option.');
+    "<label><input type=\"radio\" name=\"mt\" value=\"2\">Start today's counting again (deletes today's counts and drivers in all the tables)</label>"+
+    '<label><input type="radio" name="mt" value="3">Clear the counting table only (the cartoons and bags of every store)</label>',
+    async box=>{const v=($('[name=mt]:checked',box)||{}).value;if(!v)throw new Error('בחר אפשרות אחת.');
       if(v==='1')return(await api('/api/maintenance/reset_counts',{})).detail;
+      if(v==='3')return(await api('/api/maintenance/refresh_counting',{})).detail;
       const d=(await api('/api/maintenance/refresh_both',{})).detail;
       locked=false;const m=$('#cntMsg');if(m)m.hidden=true;await loadRows();   /* counting can start again */
-      return d})}
+      return d});
+  b('btnToday').onclick=async()=>{                   /* view only: get_all_rows_counting_table() as a table */
+    const ov=document.createElement('div');ov.className='ov';
+    ov.innerHTML='<div class="box wide"><h3>Today Counting</h3><div class="mb"><p>טוען...</p></div><div class="row"><button class="x">Close</button></div></div>';
+    document.body.appendChild(ov);const mb=$('.mb',ov),close=()=>{ov.remove();removeEventListener('keydown',esc_)};
+    const esc_=e=>{if(e.key==='Escape')close()};addEventListener('keydown',esc_);
+    $('.x',ov).onclick=close;ov.addEventListener('click',e=>{if(e.target===ov)close()});
+    try{const d=await api('/api/maintenance/counting_today');
+      mb.innerHTML=d.rows.length?'<p dir="rtl"><b>'+d.rows.length+' חנויות | קרטונים: '+d.total_cartoons+' | שקים: '+d.total_bags+'</b></p>'+table(d.rows)
+        :'<p dir="rtl">טבלת הספירה ריקה: עדיין לא נספר כלום היום.</p>'}
+    catch(e){mb.innerHTML='<p class="msg err">'+esc(e.message)+'</p>'}}}
 
 /* ---------- tab 1 ---------- */
 let locked=false;
@@ -164,20 +181,21 @@ function check(){const b=$('#btnFinish');if(b)b.classList.toggle('off',locked||e
 async function finish(){
   const m=$('#cntMsg'),e=empty();
   if(e.length){e.forEach(i=>i.classList.add('bad'));e[0].scrollIntoView({block:'center'});e[0].focus();
-    return say(m,'Please fill every box. If there are no cartoons or bags, type 0.',false)}
+    return say(m,'נא למלא את כל התיבות. אם אין קרטונים או שקים, הקלד 0.',false)}
   const rows=$$('#cntBody tr[data-n]').map(tr=>({store_number:+tr.dataset.n,cartoons:+$('.c',tr).value,bags:+$('.g',tr).value,
     note:$('.n',tr).value.trim()||null}));                    /* empty note -> null (None) */
   try{const r=await api('/api/counting/finish',{rows});locked=true;$$('#cntBody input').forEach(i=>i.disabled=true);check();
-    say(m,r.detail||'Success! You can move on.',true);refreshViews()}
+    say(m,r.detail||'הספירה נשמרה בהצלחה! אפשר להמשיך.',true);refreshViews()}
   catch(x){say(m,x.message,false)}}
 
 /* ---------- tab 2 ---------- */
 async function loadOut(){const o=$('#outTable');if(!o)return;
   try{o.innerHTML=table((await api('/api/output')).rows)}catch(e){say($('#outMsg'),e.message,false)}}
 async function download(){const m=$('#outMsg');
-  try{const r=await fetch('/api/export');if(!r.ok)throw new Error((await r.json()).detail||r.statusText);
+  try{let r;try{r=await fetch('/api/export')}catch(e){throw new Error('אין חיבור לשרת. בדוק את האינטרנט ונסה שוב.')}
+    if(!r.ok){let t;try{t=(await r.json()).detail}catch(e){}throw new Error(t||heStatus(r.status))}
     const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());
-    a.download=(r.headers.get('content-disposition')||'').match(/filename="?([^";]+)/)?.[1]||'distribution_report.xlsx';a.click();say(m,'Excel file downloaded.',true)}
+    a.download=(r.headers.get('content-disposition')||'').match(/filename="?([^";]+)/)?.[1]||'distribution_report.xlsx';a.click();say(m,'קובץ האקסל הורד בהצלחה.',true)}
   catch(e){say(m,e.message,false)}}
 
 /* ---------- tool list: tabs 4, 5, 6 open one at a time, "Back to the tool list" returns here ---------- */
@@ -217,26 +235,26 @@ async function line6Rows(){                          /* step 3 table: one row pe
 function line6(){
   if(!$('#tab6'))return;
   const list=(v,num)=>{v=v.trim();if(!v)return null;const a=v.split(num?/[\s,]+/:',').map(x=>x.trim()).filter(Boolean);
-    if(num&&a.some(x=>!/^\d+$/.test(x)))throw new Error('Store numbers must be whole numbers with commas between them, for example: 1, 3, 5.');
+    if(num&&a.some(x=>!/^\d+$/.test(x)))throw new Error('מספרי החנויות צריכים להיות מספרים שלמים עם פסיקים ביניהם, לדוגמה: 1, 3, 5.');
     return num?a.map(Number):a};
   $('#l6Save').onclick=async()=>{const m=l6msg(1);
     try{const body={stores_numbers:list($('#l6Stores').value,true),distribution_areas:list($('#l6Areas').value,false)};
-      if(!body.stores_numbers&&!body.distribution_areas)throw new Error('Fill the store numbers, the areas, or both.');
+      if(!body.stores_numbers&&!body.distribution_areas)throw new Error('מלא מספרי חנויות, אזורים או את שניהם.');
       const r=await api('/api/line/patch',body);say(m,r.detail,true);await line6Load();l6step(2)}
     catch(e){say(m,e.message,false)}};
   $('#l6Clear').onclick=async()=>{const m=l6msg(2);
-    if(!confirm("Delete all of today's points? You will enter the new ones in step 3."))return;
+    if(!confirm('למחוק את כל שיוכי הנהגים של היום? את החדשים תזין בשלב 3.'))return;
     try{const r=await api('/api/line/clear_points',{});say(m,r.detail,true);await line6Rows();l6step(3)}
     catch(e){say(m,e.message,false)}};
   $('#l6Insert').onclick=async()=>{const m=l6msg(3);
     try{const points=$$('#l6Rows tr[data-p]').map(tr=>({point:+tr.dataset.p,driver_id:$('select',tr).value?+$('select',tr).value:null}));
-      if(!points.length)throw new Error("There are no stores to save. Go back to step 1.");
+      if(!points.length)throw new Error('אין חנויות לשמירה. חזור לשלב 1.');
       const r=await api('/api/line/insert_points',{points});
-      say(m,r.detail+(r.warnings.length?' Note: '+r.warnings.join(' '):''),true);L6.old={};await line6Load();l6step(4);refreshViews()}
+      say(m,r.detail+(r.warnings.length?' שים לב: '+r.warnings.join(' '):''),true);L6.old={};await line6Load();l6step(4);refreshViews()}
     catch(e){say(m,e.message,false)}};
   $('#l6Rebuild').onclick=async()=>{const m=l6msg(4);
-    if(!confirm("Make a new counting list from today's line? Counts already entered today will be deleted."))return;
-    try{const r=await api('/api/maintenance/refresh_both',{});say(m,'Done: '+r.detail,true);
+    if(!confirm('ליצור רשימת ספירה חדשה מהקו של היום? הספירה שכבר הוזנה היום תימחק.'))return;
+    try{const r=await api('/api/maintenance/refresh_both',{});say(m,'בוצע: '+r.detail,true);
       locked=false;const c=$('#cntMsg');if(c)c.hidden=true;await loadRows();refreshViews();l6step(5)}
     catch(e){say(m,e.message,false)}};
   l6step(1)}

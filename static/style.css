@@ -22,10 +22,11 @@ input[type=number]{width:100px}input.bad{border-color:var(--r);background:#ffe3d
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .tw{overflow-x:auto;margin:10px 0}table{border-collapse:collapse;width:100%;background:#fffc}
 th,td{border:1px solid #0003;padding:7px 10px;text-align:left;white-space:nowrap}th{background:var(--o)}
-.msg{margin:10px 0;padding:10px 14px;border-radius:10px;font-weight:700}
+.msg{margin:10px 0;padding:10px 14px;border-radius:10px;font-weight:700;direction:rtl;text-align:right;unicode-bidi:plaintext}
 .msg.ok{background:#c8f2cf;border:2px solid #2e9a45}.msg.err{background:#ffd0cb;border:2px solid #c9332a}
 .ov{position:fixed;inset:0;background:#0007;z-index:50;display:flex;align-items:center;justify-content:center;padding:14px}
 .box{background:#fff4e8;border-radius:16px;padding:18px;max-width:520px;width:100%;max-height:88vh;overflow:auto}
+.box.wide{max-width:820px}
 .box label{display:flex;gap:8px;align-items:center;padding:5px 0}
 .hero{position:relative;z-index:1;min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px}
 .hero .card{padding:40px 28px;max-width:640px;width:100%}

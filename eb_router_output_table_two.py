@@ -40,9 +40,9 @@ class UpdateOutputDataId(BaseModel):
 def get_output_data_two():
     output_data = get_all_rows_output_two()
     if output_data is None:
-        raise HTTPException(status_code=404, detail="No output data found.")
+        raise HTTPException(status_code=404, detail="טבלת החנויות בלי נהג ריקה.")
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'data': output_data
     }
 
@@ -50,10 +50,10 @@ def get_output_data_two():
 def get_output_data_two_by_number(output_number:int):
     output_row = get_row_output_two(output_number)
     if output_row is None:
-        raise HTTPException(status_code=404, detail="No output row found.")
+        raise HTTPException(status_code=404, detail=f"חנות {output_number} לא נמצאה בטבלת החנויות בלי נהג.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'data': output_row
     }
 
@@ -64,14 +64,14 @@ def insert_new_output_two_row(output_data:OutputDataTwo):
                                  driver_id=output_data.driver_id,
                                     note=output_data.note)
     if inserted == 1:
-        raise HTTPException(status_code=404, detail="driver_id not found.")
+        raise HTTPException(status_code=404, detail=f"נהג מספר {output_data.driver_id} לא נמצא.")
     if inserted == 2:
-        raise HTTPException(status_code=404, detail="store_number failed to insert.")
+        raise HTTPException(status_code=404, detail=f"הוספת חנות {output_data.output_number} לטבלת החנויות בלי נהג נכשלה.")
     if inserted == 3:
-        raise HTTPException(status_code=404, detail="Unique Constrain store_number failed to insert.")
+        raise HTTPException(status_code=404, detail=f"חנות {output_data.output_number} כבר נמצאת בטבלת החנויות בלי נהג.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'inserted_row': inserted
     }
 
@@ -81,13 +81,13 @@ def insert_new_output_two_row(output_data:OutputDataTwo):
 def update_output_data_two_by_number(output_number:float,up_driver_id:UpdateOutputDataId):
     updated_row = get_row_output_two(output_number)
     if updated_row is None:
-        raise HTTPException(status_code=404, detail="No output row found.")
+        raise HTTPException(status_code=404, detail=f"חנות {output_number} לא נמצאה בטבלת החנויות בלי נהג.")
     updated_driver = update_output_two_number(output_number,up_driver_id.output_driver_id)
     if updated_driver == 0:
-        raise HTTPException(status_code=404, detail="driver_id not found ,FOREIGN KEY constraint failed.")
+        raise HTTPException(status_code=404, detail="מספר הנהג שהוזן לא קיים.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'updated_row': get_row_output_two(output_number)
     }
 
@@ -98,16 +98,16 @@ def patch_output_two_data(output_number:int,output_data:PatchOutputDataTwo):
                                    driver_id=output_data.driver_id,
                                            note=output_data.note)
     if patched_row_two == 0:
-        raise HTTPException(status_code=404, detail="parameters provided Wrong.")
+        raise HTTPException(status_code=404, detail="לא הוזן שום שינוי. מלא מספר נהג, הערה או את שניהם.")
 
     if patched_row_two == 1:
-        raise HTTPException(status_code=404, detail="Not such row in output table.")
+        raise HTTPException(status_code=404, detail=f"חנות {output_number} לא נמצאה בטבלת החנויות בלי נהג.")
 
     if patched_row_two == 2:
-        raise HTTPException(status_code=404, detail="Row failed to patch.")
+        raise HTTPException(status_code=404, detail=f"עדכון חנות {output_number} בטבלת החנויות בלי נהג נכשל.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'updated_row': patched_row_two
     }
 
@@ -116,12 +116,12 @@ def patch_output_two_data(output_number:int,output_data:PatchOutputDataTwo):
 def refresh_output_table_data_two():
     deleted_table = delete_output_table_two()
     if not deleted_table:
-        raise HTTPException(status_code=404, detail="No output row found.")
+        raise HTTPException(status_code=404, detail="טבלת החנויות בלי נהג ריקה, אין מה לאפס.")
 
     create_output_table_two()
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'details': "Table output_data_two deleted successfully."
     }
 

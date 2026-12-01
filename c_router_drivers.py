@@ -29,10 +29,10 @@ class PatchDriver(BaseModel):
 def get_drivers():
     drivers_list = get_all_drivers()
     if drivers_list is None:
-        raise HTTPException(status_code=404,detail="No drivers table found")
+        raise HTTPException(status_code=404,detail="טבלת הנהגים לא נמצאה.")
 
     return {
-        'status': "Success",
+        'status': 'הפעולה הצליחה',
         'drivers': drivers_list
     }
 
@@ -40,9 +40,9 @@ def get_drivers():
 def get_existing_driver(driver_id: int):
     driver = get_driver(driver_id)
     if driver is None:
-        raise HTTPException(status_code=404,detail="No driver found")
+        raise HTTPException(status_code=404,detail=f"נהג מספר {driver_id} לא נמצא.")
     return {
-        'status': "Success",
+        'status': 'הפעולה הצליחה',
         'driver': driver
     }
 
@@ -50,10 +50,10 @@ def get_existing_driver(driver_id: int):
 def insert_new_driver(new_driver: NewDriver):
     inserted = insert_driver(d_name=new_driver.name, d_phone=new_driver.phone)
     if inserted is None:
-        raise HTTPException(status_code=409,detail="Driver phone already exists")
+        raise HTTPException(status_code=409,detail=f"כבר קיים נהג עם מספר הטלפון {new_driver.phone}.")
 
     return {
-        'status': "Success",
+        'status': 'הפעולה הצליחה',
         'driver': inserted
     }
 
@@ -61,21 +61,21 @@ def insert_new_driver(new_driver: NewDriver):
 def patch_existing_driver(driver_id: int, driver: PatchDriver):
     existing_driver = get_driver(driver_id)
     if existing_driver is None:
-        raise HTTPException(status_code=404,detail="No driver found")
+        raise HTTPException(status_code=404,detail=f"נהג מספר {driver_id} לא נמצא.")
 
     updated_driver = patch_driver(driver_id,d_name=driver.name, d_phone=driver.phone,
                                   d_cartoons_count=driver.cartoons_count,d_max_cartoons=driver.max_cartoons,d_status=driver.status)
     if updated_driver == 0:
-        raise HTTPException(status_code=400,detail="no parameter provided")
+        raise HTTPException(status_code=400,detail="לא הוזן שום שינוי לנהג.")
 
     if updated_driver == 1:
-        raise HTTPException(status_code=404, detail="Driver not found")
+        raise HTTPException(status_code=404, detail=f"נהג מספר {driver_id} לא נמצא.")
 
     if updated_driver == 2:
-        raise HTTPException(status_code=409,detail="Driver data conflicts with existing data")
+        raise HTTPException(status_code=409,detail="הפרטים החדשים מתנגשים בנהג אחר (למשל אותו מספר טלפון).")
 
     return {
-        'status': "Success",
+        'status': 'הפעולה הצליחה',
         'driver': updated_driver
     }
 
@@ -83,9 +83,9 @@ def patch_existing_driver(driver_id: int, driver: PatchDriver):
 def delete_existing_driver(driver_id: int):
     del_done = delete_driver(driver_id)
     if not del_done:
-        raise HTTPException(status_code=404,detail="No driver found")
+        raise HTTPException(status_code=404,detail=f"נהג מספר {driver_id} לא נמצא.")
     return {
-        'status': "Success"
+        'status': 'הפעולה הצליחה'
     }
 
 

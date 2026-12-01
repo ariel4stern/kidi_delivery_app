@@ -8,6 +8,15 @@ from d_dal_points import (
     update_day_point,
     delete_day_point
 )
+_HE_DAYS = {'sunday': 'ראשון', 'monday': 'שני', 'tuesday': 'שלישי', 'wednesday': 'רביעי',
+            'thursday': 'חמישי', 'friday': 'שישי', 'saturday': 'שבת'}
+
+
+def _he_day(day) -> str:
+    """'tuesday' -> 'שלישי' for the Hebrew messages (unknown text is returned as is)."""
+    return _HE_DAYS.get(str(day).strip().lower(), str(day))
+
+
 point_router = APIRouter(
     tags=['points'],
     prefix='/points',
@@ -27,9 +36,9 @@ class UpdatePoint(BaseModel):
 def get_points():
     d_point = get_all_dist_point()
     if d_point is None:
-        raise HTTPException(status_code=404,detail='Table point_distributions not found')
+        raise HTTPException(status_code=404,detail='טבלת שיוכי הנהגים לא נמצאה.')
     return {
-        'status':'Success',
+        'status':'הפעולה הצליחה',
         'distribution_points':d_point
     }
 
@@ -38,9 +47,9 @@ def get_points():
 def get_point_distributions(day:str,point:int):
     selected_point = get_dist_point(day,point)
     if selected_point is None:
-        raise HTTPException(status_code=404,detail=f'{day,point} not found')
+        raise HTTPException(status_code=404,detail=f'לחנות {point} אין נהג משויך ביום {_he_day(day)}.')
     return {
-        'status':'Success',
+        'status':'הפעולה הצליחה',
         'distribution_point':selected_point
     }
 
@@ -51,16 +60,16 @@ def insert_point(p:Point):
                                         point=p.point)
 
     if inserted_dict == 0:
-        raise HTTPException(status_code=404,detail='Driver_id not found')
+        raise HTTPException(status_code=404,detail=f'נהג מספר {p.d_id} לא נמצא.')
 
     if inserted_dict == 1:
-        raise HTTPException(status_code=404,detail=f'inserting point: ({p.day},{p.point}) --problem in db')
+        raise HTTPException(status_code=404,detail=f'שיוך חנות {p.point} ליום {_he_day(p.day)} נכשל בגלל בעיה במסד הנתונים.')
 
     if inserted_dict == 2:
-        raise HTTPException(status_code=404,detail=f'problem inserting point ({p.day},{p.point}) --unique constraint')
+        raise HTTPException(status_code=404,detail=f'לחנות {p.point} כבר יש נהג ביום {_he_day(p.day)}.')
 
     return {
-        'status':'Success',
+        'status':'הפעולה הצליחה',
         'New distribution point':inserted_dict
     }
 
@@ -71,13 +80,13 @@ def update_day_point(p:UpdatePoint):
                                    point=p.point)
 
     if updated_point is None or updated_point == 1:
-        raise HTTPException(status_code=404,detail=f'{p.day},{p.point} not found')
+        raise HTTPException(status_code=404,detail=f'לחנות {p.point} אין נהג משויך ביום {_he_day(p.day)}.')
 
     if updated_point == 0 :
-        raise HTTPException(status_code=404,detail=f'd_id not found')
+        raise HTTPException(status_code=404,detail=f'נהג מספר {p.d_id} לא נמצא.')
 
     return {
-        'status':'Success, Driver_id & Driver_name',
+        'status':'הנהג עודכן בהצלחה',
         'Updated distribution point':updated_point
     }
 
@@ -86,9 +95,9 @@ def update_day_point(p:UpdatePoint):
 def delete_point(day:str,point:int):
     deleted = delete_day_point(day,point)
     if not deleted:
-        raise HTTPException(status_code=404,detail=f'{day},{point} not found')
+        raise HTTPException(status_code=404,detail=f'לחנות {point} אין נהג משויך ביום {_he_day(day)}.')
     return {
-        'status':'Success',
+        'status':'הפעולה הצליחה',
         'Deleted distribution point':f'{day},{point} point Deleted'
     }
 

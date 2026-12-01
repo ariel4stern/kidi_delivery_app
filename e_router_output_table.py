@@ -38,9 +38,9 @@ class PatchOutputData(BaseModel):
 def get_output_data():
     output_data = get_all_rows_output()
     if output_data is None:
-        raise HTTPException(status_code=404, detail="No output data found.")
+        raise HTTPException(status_code=404, detail="הטבלה הראשית של היום ריקה.")
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'data': output_data
     }
 
@@ -48,10 +48,10 @@ def get_output_data():
 def get_output_data_by_number(output_number:int):
     output_row = get_row_output(output_number)
     if output_row is None:
-        raise HTTPException(status_code=404, detail="No output row found.")
+        raise HTTPException(status_code=404, detail=f"חנות {output_number} לא נמצאה בטבלה הראשית של היום.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'data': output_row
     }
 
@@ -62,10 +62,10 @@ def insert_new_output_row(output_data:OutputData):
                                  driver_id=output_data.driver_id,
                                  note=output_data.note)
     if inserted is None:
-        raise HTTPException(status_code=404, detail="output row Failed to insert.")
+        raise HTTPException(status_code=404, detail="הוספת החנות לטבלה הראשית של היום נכשלה.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'inserted_row': inserted
     }
 
@@ -79,16 +79,16 @@ def patch_output_data(output_number,output_data:PatchOutputData):
                                    note=output_data.note)
 
     if patched_row == 0:
-        raise HTTPException(status_code=404, detail="parameters provided Wrong.")
+        raise HTTPException(status_code=404, detail="לא הוזן שום שינוי. מלא כמות, מספר נהג או הערה.")
 
     if patched_row == 1:
-        raise HTTPException(status_code=404, detail="Not such row in output table.")
+        raise HTTPException(status_code=404, detail=f"חנות {output_number} לא נמצאה בטבלה הראשית של היום.")
 
     if patched_row == 2:
-        raise HTTPException(status_code=404, detail="Row failed to patch.")
+        raise HTTPException(status_code=404, detail=f"עדכון חנות {output_number} בטבלה הראשית של היום נכשל.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'updated_row': patched_row
     }
 
@@ -96,14 +96,14 @@ def patch_output_data(output_number,output_data:PatchOutputData):
 def delete_output_data_by_number(output_number:int):
     deleted = get_output_data_by_number(output_number)
     if deleted is None:
-        raise HTTPException(status_code=404, detail="No output row found.")
+        raise HTTPException(status_code=404, detail=f"חנות {output_number} לא נמצאה בטבלה הראשית של היום.")
 
     deleted_done = delete_row_output(output_number)
     if not deleted_done:
-        raise HTTPException(status_code=404, detail="Failed to Delete row.")
+        raise HTTPException(status_code=404, detail=f"מחיקת חנות {output_number} מהטבלה הראשית של היום נכשלה.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'deleted row': deleted
     }
 
@@ -111,13 +111,13 @@ def delete_output_data_by_number(output_number:int):
 def refresh_output_table_data():
     deleted_table = delete_output_table()
     if not deleted_table:
-        raise HTTPException(status_code=404, detail="No output row found.")
+        raise HTTPException(status_code=404, detail="הטבלה הראשית של היום ריקה, אין מה לאפס.")
 
     if not initialize_output_table():
-        raise HTTPException(status_code=404, detail="Output table failed to initialize.")
+        raise HTTPException(status_code=404, detail="בניית הטבלה הראשית של היום מחדש נכשלה.")
 
     return {
-        'status':"Success",
+        'status':'הפעולה הצליחה',
         'details': "Table output_data deleted successfully."
     }
 

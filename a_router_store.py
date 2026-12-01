@@ -30,64 +30,64 @@ class StoreUpdate(BaseModel):
 def get_stores():
     stores = get_store_table()
     if stores is None:
-        raise HTTPException(status_code=404, detail='Store not found')
-    return {'status': 'Success',
+        raise HTTPException(status_code=404, detail='לא נמצאו חנויות.')
+    return {'status': 'הפעולה הצליחה',
             'stores': stores}
 @stores_router.get('/{store_number}')
 def get_exists_store(store_number: int):
     store = get_store(store_number)
     if store is None:
-        raise HTTPException(status_code=404, detail='Store not found')
-    return {'status': 'Success', 'store': store}
+        raise HTTPException(status_code=404, detail=f'חנות {store_number} לא נמצאה.')
+    return {'status': 'הפעולה הצליחה', 'store': store}
 
 @stores_router.post('/in')
 def insert_store(store: Store):
-    store = insert_new_store(store_number_f=store.store_number,
-                             store_name_f=store.store_name,
-                             store_area_f=store.store_area)
-    if store is None:
-        raise HTTPException(status_code=409, detail='Store already exists')
+    inserted = insert_new_store(store_number_f=store.store_number,
+                                store_name_f=store.store_name,
+                                store_area_f=store.store_area)
+    if inserted is None:
+        raise HTTPException(status_code=409, detail=f'חנות {store.store_number} כבר קיימת.')
 
-    return {'status': 'Success', 'store': store}
+    return {'status': 'הפעולה הצליחה', 'store': inserted}
 
 @stores_router.patch('/patch/{store_number}')
 def patch_store(store_number:int,update_store: StoreUpdate):
     existing_store = get_store(store_number)
     if existing_store is None:
-        raise HTTPException(status_code=404, detail="No Store Number found")
+        raise HTTPException(status_code=404, detail=f"חנות {store_number} לא נמצאה.")
 
     updated_store = patch_store_table(store_number=store_number,
                                       store_name=update_store.store_name,
                                       store_area=update_store.store_area)
     if updated_store == 0:
-        raise HTTPException(status_code=400, detail="no parameter provided")
+        raise HTTPException(status_code=400, detail="לא הוזן שום שינוי. מלא שם חנות, אזור או את שניהם.")
 
     if updated_store == 1:
-        raise HTTPException(status_code=404, detail="Store not found")
+        raise HTTPException(status_code=404, detail=f"חנות {store_number} לא נמצאה.")
 
     if updated_store == 2:
-        raise HTTPException(status_code=409, detail="Store Failed to be inserted")
+        raise HTTPException(status_code=409, detail=f"לא ניתן היה לעדכן את חנות {store_number}.")
 
-    return {'status': 'Success', 'store': updated_store}
+    return {'status': 'הפעולה הצליחה', 'store': updated_store}
 
 # To Change number of store you should first delete store and after insert the updated store as new.
 @stores_router.delete('/del/{store_number}')
 def delete_existing_store(store_number: int):
     existing_store = get_store(store_number)
     if existing_store is None:
-        raise HTTPException(status_code=404, detail='Store not found')
+        raise HTTPException(status_code=404, detail=f'חנות {store_number} לא נמצאה.')
     done = delete_store(store_number=store_number)
     if not done:
-        raise HTTPException(status_code=409, detail='Store could not be deleted')
-    return {'status': 'Success', 'deleted_store': existing_store}
+        raise HTTPException(status_code=409, detail=f'לא ניתן היה למחוק את חנות {store_number}.')
+    return {'status': 'הפעולה הצליחה', 'deleted_store': existing_store}
 @stores_router.delete('/del/refresh')
 def refresh_stores():
     re_done = delete_stores_table()
     if not re_done:
-        raise HTTPException(status_code=404, detail='Failed to drop stores')
+        raise HTTPException(status_code=404, detail='איפוס טבלת החנויות נכשל.')
 
     initialize_stores()
-    return {'status': 'Success', 'refresh_stores': get_store_table()}
+    return {'status': 'הפעולה הצליחה', 'refresh_stores': get_store_table()}
 
 
 

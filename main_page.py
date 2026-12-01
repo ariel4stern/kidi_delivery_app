@@ -59,6 +59,8 @@ from d_dal_points import (initialize_point_distributions, get_all_dist_point,
 from e_dal_output_table import (initialize_output_table, get_all_rows_output, get_row_output,
                                 update_output_count_driver_null, get_connection, get_current_day)
 from eb_dal_output_table_two import create_output_table_two
+from ec_dal_counting_table import (create_counting_table, upsert_row_counting_table, refresh_output_counting_table,
+                                   get_all_rows_counting_table)
 
 initialize_stores()
 initialize_drivers()
@@ -66,6 +68,7 @@ initialize_delivery_table()
 initialize_point_distributions()
 initialize_output_table()
 create_output_table_two()
+create_counting_table()
 
 import a_router_store as r_store
 import b_router_delivery as r_deliv
@@ -73,6 +76,7 @@ import c_router_drivers as r_drv
 import d_router_points as r_pts
 import e_router_output_table as r_out
 import eb_router_output_table_two as r_out2
+import ec_router_counting_table as r_cnt
 from f_functions import (counting_confirmation, convert_output_table_to_df,
                          allocation_division_distribution_points, merged_output_tables, export_excel,
                          insert_to_output_two_all_null)
@@ -89,8 +93,98 @@ APP_PASSWORD = os.environ.get("APP_PASSWORD", "kidi8080")
 app = FastAPI(title="delivery_distribution")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
+
+# ---------------------------------------------------------------- Hebrew messages for the user
+HE_DAY = {"sunday": "ראשון", "monday": "שני", "tuesday": "שלישי", "wednesday": "רביעי",
+          "thursday": "חמישי", "friday": "שישי", "saturday": "שבת"}
+
+
+def he_day(day) -> str:
+    """'tuesday' -> 'יום שלישי' (unknown text is returned as is)."""
+    d = str(day or "").strip().lower()
+    return f"יום {HE_DAY[d]}" if d in HE_DAY else str(day)
+
+
+def he_list(items) -> str:
+    return ", ".join(str(int(x)) if isinstance(x, float) and x.is_integer() else str(x) for x in items)
+
+
+HE_FIELD = {"store_number": "מספר חנות", "store_name": "שם חנות", "store_area": "אזור", "day": "יום",
+            "stores_numbers": "מספרי חנויות", "distribution_areas": "אזורי חלוקה", "driver_id": "מספר נהג",
+            "d_id": "מספר נהג", "name": "שם נהג", "phone": "טלפון", "status": "סטטוס",
+            "cartoons_count": "כמות קרטונים", "bags_count": "כמות שקים", "max_cartoons": "מקסימום קרטונים",
+            "point": "מספר חנות", "output_number": "מספר חנות", "output_count": "כמות", "note": "הערה",
+            "cartoons": "קרטונים", "bags": "שקים", "driver_ids": "נהגים", "rows": "שורות", "points": "שיוכים"}
+
+
+def he_validation(errors) -> str:
+    """pydantic / FastAPI validation errors -> one plain Hebrew sentence per wrong field."""
+    out = []
+    for err in errors:
+        loc = [x for x in err.get("loc", ()) if x not in ("body", "query", "path") and not isinstance(x, int)]
+        field = HE_FIELD.get(str(loc[-1]), str(loc[-1])) if loc else "הנתונים"
+        t, ctx = err.get("type", ""), err.get("ctx") or {}
+        if t == "missing":
+            why = "חובה למלא"
+        elif t.startswith("int"):
+            why = "צריך להיות מספר שלם"
+        elif t.startswith("float") or t.startswith("decimal"):
+            why = "צריך להיות מספר"
+        elif t == "greater_than":
+            why = f"צריך להיות גדול מ-{ctx.get('gt')}"
+        elif t == "greater_than_equal":
+            why = f"צריך להיות {ctx.get('ge')} או יותר"
+        elif t in ("less_than", "less_than_equal"):
+            why = f"גדול מדי (עד {ctx.get('lt', ctx.get('le'))})"
+        elif t == "string_too_long":
+            why = f"ארוך מדי (עד {ctx.get('max_length')} תווים)"
+        elif t == "string_too_short":
+            why = f"קצר מדי (לפחות {ctx.get('min_length')} תווים)"
+        elif t == "too_short":
+            why = "צריך לבחור לפחות פריט אחד"
+        elif t in ("literal_error", "enum"):
+            why = "צריך לבחור אחת מהאפשרויות"
+        elif t == "string_pattern_mismatch":
+            why = "בפורמט לא נכון"
+        else:
+            why = "לא תקין"
+        out.append(f"{field}: {why}")
+    return ("הנתונים שהוזנו לא תקינים - " + "; ".join(out) + ".") if out else "הנתונים שהוזנו לא תקינים."
+
+
+def he_error(e: Exception) -> str:
+    """Any unexpected exception -> plain Hebrew (the technical text stays in brackets for support)."""
+    from pydantic import ValidationError
+    if isinstance(e, HTTPException):
+        return str(e.detail)
+    if isinstance(e, ValidationError):
+        return he_validation(e.errors())
+    if isinstance(e, sqlite3.IntegrityError):
+        msg = str(e)
+        if "UNIQUE" in msg:
+            return "הנתון הזה כבר קיים במערכת, לא ניתן לשמור אותו פעמיים."
+        if "FOREIGN KEY" in msg:
+            return "אחד המספרים שהוזנו (למשל מספר נהג או חנות) לא קיים במערכת."
+        return f"השמירה נכשלה כי הנתונים לא מתאימים למה שכבר שמור ({msg})."
+    if isinstance(e, sqlite3.Error):
+        return f"שגיאה במסד הנתונים, נסה שוב ({e})."
+    if isinstance(e, (KeyError, TypeError)):
+        return f"חסר נתון או שהוזן נתון לא מתאים ({type(e).__name__}: {e})."
+    if isinstance(e, ValueError):
+        return f"ערך לא תקין: {e}"
+    return f"אירעה שגיאה לא צפויה ({type(e).__name__}: {e})."
+
+
+from fastapi.exceptions import RequestValidationError
+
+
+@app.exception_handler(RequestValidationError)
+async def he_request_validation(request: Request, exc: RequestValidationError):
+    """Wrong input sent to any endpoint -> Hebrew explanation (instead of FastAPI's English list)."""
+    return JSONResponse({"ok": False, "detail": he_validation(exc.errors())}, status_code=422)
+
 for r in (r_store.stores_router, r_deliv.delivery_router, r_drv.drivers_router,
-          r_pts.point_router, r_out.output_router, r_out2.output_two_router):
+          r_pts.point_router, r_out.output_router, r_out2.output_two_router, r_cnt.counting_router):
     app.include_router(r)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -133,10 +227,10 @@ async def phone_guard(request: Request, call_next):
     """Server-side lock: a phone cannot reach any page, api or router except tab 1 (not only hidden in the UI)."""
     if is_phone(request) and not phone_may_use(request.url.path):
         if request.url.path.startswith(("/api/", "/stores", "/delivery", "/drivers", "/points",
-                                        "/output_data", "/docs", "/redoc", "/openapi.json")):
-            return JSONResponse({"ok": False, "detail": "This function is available only on a computer."},
+                                        "/output_data", "/counting_data", "/docs", "/redoc", "/openapi.json")):
+            return JSONResponse({"ok": False, "detail": "הפעולה הזו זמינה רק במחשב."},
                                 status_code=403)
-        return Response("This page is available only on a computer.", status_code=403)
+        return Response("הדף הזה זמין רק במחשב.", status_code=403, media_type="text/plain; charset=utf-8")
     return await call_next(request)
 
 
@@ -157,7 +251,7 @@ async def basic_auth(request: Request, call_next):
             ok = False
     if ok:
         return await call_next(request)
-    return Response("Login required", status_code=401,
+    return Response("נדרשת כניסה עם שם משתמש וסיסמה.", status_code=401, media_type="text/plain; charset=utf-8",
                     headers={"WWW-Authenticate": 'Basic realm="delivery_distribution", charset="UTF-8"'})
 
 
@@ -236,29 +330,33 @@ def api_rows():
 
 @app.post("/api/counting/row")
 def api_count_row(row: CountRow):
-    done = update_output_count_driver_null(st_number=row.store_number, count=row.cartoons + row.bags,
-                                           note=(row.note or "").strip() or None)
+    note = (row.note or "").strip() or None
+    done = update_output_count_driver_null(st_number=row.store_number, count=row.cartoons + row.bags, note=note)
     if done is None:
-        raise HTTPException(404, f"Store number {row.store_number} not found in the output table.")
+        raise HTTPException(404, f"חנות מספר {row.store_number} לא נמצאה ברשימת החנויות של היום.")
+    upsert_row_counting_table(row.store_number, row.cartoons, row.bags, note)
     return {"row": done}
 
 
 @app.post("/api/counting/finish")
 def api_count_finish(batch: CountBatch):
     if not batch.rows:
-        raise HTTPException(400, "No rows were sent. Reload the page and count again.")
+        raise HTTPException(400, "לא נשלחו נתונים. רענן את הדף וספור שוב.")
 
     missing = [r.store_number for r in batch.rows if get_row_output(r.store_number) is None]
     if missing:
-        raise HTTPException(400, f"Store number(s) {missing} not found in the output table. "
-                                 "Reload the page and count again.")
+        raise HTTPException(400, f"החנויות {he_list(missing)} לא נמצאו ברשימת החנויות של היום. "
+                                 "רענן את הדף וספור שוב.")
 
-    # counting_confirmation(dataframe): store_numbers | cartoons_count (cartoons + bags) | note (text or None)
+    # counting_confirmation(dataframe): store_numbers | cartoons_count | bags_count | note (text or None)
+    # it saves cartoons + bags apart in counting_table, and their SUM in output_data.store_count
+    # (the allocation by max_cartoons keeps using the sum).
     df = pd.DataFrame({"store_numbers": [r.store_number for r in batch.rows],
-                       "cartoons_count": [r.cartoons + r.bags for r in batch.rows],
+                       "cartoons_count": [r.cartoons for r in batch.rows],
+                       "bags_count": [r.bags for r in batch.rows],
                        "note": pd.Series([(r.note or "").strip() or None for r in batch.rows], dtype=object)})
     if not counting_confirmation(df):
-        raise HTTPException(400, "The counts could not be saved: a store number was not found in the output table.")
+        raise HTTPException(400, "לא ניתן היה לשמור את הספירה: אחת החנויות לא נמצאה ברשימת החנויות של היום.")
 
     # allocation works on rows whose driver is NULL ("not allocated yet"). Safety net for databases that
     # were created with the old default (driver_id = 5 'nobody').
@@ -267,7 +365,7 @@ def api_count_finish(batch: CountBatch):
 
     full = convert_output_table_to_df()
     if full is None:
-        raise HTTPException(409, "The output table is empty.")
+        raise HTTPException(409, "רשימת החנויות של היום ריקה.")
     full = full.rename(columns={"store_number": "store_numbers", "store_count": "cartoons_count"})
 
     try:
@@ -275,16 +373,16 @@ def api_count_finish(batch: CountBatch):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(500, f"Allocation failed: {type(e).__name__}: {e}")
+        raise HTTPException(500, f"חלוקת החנויות לנהגים נכשלה. {he_error(e)}")
     if result is None:
-        raise HTTPException(409, "Allocation did not run. Check that every store has a distribution point today.")
+        raise HTTPException(409, "החלוקה לנהגים לא בוצעה. בדוק שלכל חנות יש נהג שמשויך אליה היום.")
 
     # every store that still has no driver (NaN) goes to output_data_two
     try:
         moved = insert_to_output_two_all_null() or 0
     except Exception as e:
-        raise HTTPException(500, f"Saving the unallocated stores to output_data_two failed: {type(e).__name__}: {e}")
-    return {"detail": "Success! The counts are saved and the drivers are assigned. You can move on.", "moved_to_output_two": moved}
+        raise HTTPException(500, f"שמירת החנויות שנשארו בלי נהג נכשלה. {he_error(e)}")
+    return {"detail": "הספירה נשמרה והנהגים שובצו בהצלחה! אפשר להמשיך.", "moved_to_output_two": moved}
 
 
 # ---------------------------------------------------------------- tab 2 api (result + excel)
@@ -294,7 +392,7 @@ def api_output():
     try:
         df = merged_output_tables()
     except Exception as e:
-        raise HTTPException(500, f"{type(e).__name__}: {e}")
+        raise HTTPException(500, f"לא ניתן היה לטעון את הטבלה. {he_error(e)}")
     if df is None or df.empty:
         return {"rows": []}
     return {"rows": _records(df)}
@@ -305,7 +403,7 @@ def api_export():
     try:
         path = export_excel()
     except Exception as e:
-        raise HTTPException(500, f"Excel export failed: {type(e).__name__}: {e}")
+        raise HTTPException(500, f"יצירת קובץ האקסל נכשלה. {he_error(e)}")
     return FileResponse(path, filename=Path(path).name,
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -337,10 +435,10 @@ def api_set_available(body: AvailableBatch):
     for d_id in dict.fromkeys(body.driver_ids):
         (done if update_driver_available_not(d_id, "available") else failed).append(d_id)
     if not done:
-        raise HTTPException(404, f"No driver was updated. Unknown driver ids: {failed}")
-    detail = f"Drivers set to 'available': {done}."
+        raise HTTPException(404, f"אף נהג לא עודכן. מספרי נהגים לא מוכרים: {he_list(failed)}.")
+    detail = f"הנהגים {he_list(done)} סומנו כזמינים."
     if failed:
-        detail += f" Not found: {failed}."
+        detail += f" לא נמצאו: {he_list(failed)}."
     return {"detail": detail, "updated": done, "failed": failed}
 
 
@@ -356,10 +454,10 @@ def api_change_point_driver(body: ChangePointDriver):
     try:
         res = dal_update_day_point(body.driver_id, today, body.point)
     except sqlite3.Error as e:
-        raise HTTPException(400, f"Database error: {e}")
+        raise HTTPException(400, he_error(e))
     if not res:
-        raise HTTPException(404, f"Point {body.point} not found for {today}.")
-    return {"detail": f"Point {body.point} ({today}) now belongs to {res['driver_name']} (id {res['driver_id']}).",
+        raise HTTPException(404, f"לחנות {body.point} אין נהג משויך ב{he_day(today)}.")
+    return {"detail": f"חנות {body.point} ({he_day(today)}) עברה לנהג {res['driver_name']} (מספר {res['driver_id']}).",
             "point": res}
 
 
@@ -369,36 +467,71 @@ def api_reset_counts():
     try:
         n = reset_cartoons_count()
     except sqlite3.Error as e:
-        raise HTTPException(400, f"Database error: {e}")
+        raise HTTPException(400, he_error(e))
     if not n:
-        raise HTTPException(404, "No drivers found, nothing was reset.")
-    return {"detail": f"Cartoons count was reset to 0 for {n} driver(s)."}
+        raise HTTPException(404, "לא נמצאו נהגים, לא אופס דבר.")
+    return {"detail": f"ספירת הקרטונים אופסה ל-0 אצל {n} נהגים."}
 
 
 @app.post("/api/maintenance/refresh_both")
 def api_refresh_both():
-    """Maintenance option 2: refresh_output_table_data() (output_data) AND
-    refresh_output_table_data_two() (output_data_two) in one action."""
+    """Maintenance option 2: refresh_output_table_data() (output_data),
+    refresh_output_table_data_two() (output_data_two) and refresh_output_counting_table() in one action."""
     parts = []
     try:
         try:
             r_out.refresh_output_table_data()
-            parts.append("output_data was refreshed")
+            parts.append("הטבלה הראשית של היום אופסה")
         except HTTPException as e:
             if e.status_code != 404:
                 raise
             r_out.initialize_output_table()          # table was empty: rebuild today's rows
-            parts.append("output_data was empty, so it was rebuilt for today")
+            parts.append("הטבלה הראשית של היום הייתה ריקה ולכן נבנתה מחדש")
         try:
             r_out2.refresh_output_table_data_two()
-            parts.append("output_data_two was refreshed")
+            parts.append("טבלת החנויות בלי נהג אופסה")
         except HTTPException as e:
             if e.status_code != 404:
                 raise
-            parts.append("output_data_two was already empty")
+            parts.append("טבלת החנויות בלי נהג כבר הייתה ריקה")
+        parts.append("טבלת הספירה נמחקה" if refresh_output_counting_table()
+                     else "טבלת הספירה כבר הייתה ריקה")
     except sqlite3.Error as e:
-        raise HTTPException(400, f"Database error: {e}")
+        raise HTTPException(400, he_error(e))
     return {"detail": "; ".join(parts) + "."}
+
+
+@app.get("/api/maintenance/counting_today")
+def api_counting_today():
+    """'Today Counting' button: get_all_rows_counting_table() -> DataFrame (sorted by store number,
+    with the store name) -> rows for the popup table, plus the totals."""
+    rows = get_all_rows_counting_table()
+    if rows is None:
+        raise HTTPException(404, "טבלת הספירה עדיין לא קיימת.")
+    df = pd.DataFrame(rows, columns=["store_number", "cartoons_count", "bags_count", "note"])
+    if df.empty:
+        return {"rows": [], "total_cartoons": 0, "total_bags": 0}
+    df["store_number"] = df["store_number"].astype(int)
+    df.insert(1, "store_name", [str(get_store_name(n) or "").replace("_", " ") for n in df["store_number"]])
+    df = df.sort_values("store_number", ignore_index=True)
+    return {"rows": _records(df), "total_cartoons": int(df["cartoons_count"].sum()),
+            "total_bags": int(df["bags_count"].sum())}
+
+
+@app.post("/api/maintenance/refresh_counting")
+def api_refresh_counting():
+    """Maintenance option 3: reset_counting_table_data() (ec_router_counting_table) - deletes every row of
+    counting_table (the cartoons / bags of each store). An empty table is not an error."""
+    n = len(get_all_rows_counting_table() or [])
+    try:
+        r_cnt.reset_counting_table_data()
+    except HTTPException as e:
+        if e.status_code != 404:
+            raise
+        return {"detail": "טבלת הספירה כבר הייתה ריקה, אין מה למחוק."}
+    except sqlite3.Error as e:
+        raise HTTPException(400, he_error(e))
+    return {"detail": f"טבלת הספירה אופסה: נמחקה הספירה של {n} חנויות."}
 
 
 # ---------------------------------------------------------------- tab 6 api (change today's delivery line)
@@ -429,7 +562,7 @@ def _today_points(day: str) -> list:
 def _line_or_404(day: str) -> dict:
     line = get_distribution_line(day)
     if line is None:
-        raise HTTPException(404, f"There is no delivery line for {day} in the database.")
+        raise HTTPException(404, f"אין קו חלוקה שמור ל{he_day(day)}.")
     return line
 
 
@@ -456,15 +589,15 @@ def api_line_patch(body: LinePatch):
     stores = list(dict.fromkeys(body.stores_numbers)) if body.stores_numbers else None     # drop repeats
     areas = [a.strip() for a in body.distribution_areas if a.strip()] if body.distribution_areas else None
     if not stores and not areas:
-        raise HTTPException(400, "Fill the store numbers, the areas, or both. Nothing was changed.")
+        raise HTTPException(400, "מלא מספרי חנויות, אזורים או את שניהם. שום דבר לא שונה.")
     unknown = [n for n in (stores or []) if get_store(n) is None]
     if unknown:
-        raise HTTPException(404, f"These store numbers do not exist yet: {unknown}. "
-                                 "Add them first with the tool 'Sign a new store'.")
+        raise HTTPException(404, f"החנויות האלה עדיין לא קיימות: {he_list(unknown)}. "
+                                 "הוסף אותן קודם בכלי 'רישום חנות חדשה'.")
     res = r_deliv.patch_existing_distribution_line(
         r_deliv.PatchDistributionLine(day=today, stores_numbers=stores, distribution_areas=areas))
     line = res["distribution line updated"]
-    return {"detail": f"Step 1 done: {today}'s line now has {len(line['stores_numbers'])} store(s).",
+    return {"detail": f"שלב 1 הושלם: בקו של {he_day(today)} יש עכשיו {len(line['stores_numbers'])} חנויות.",
             "day": today, "line": line}
 
 
@@ -476,11 +609,11 @@ def api_line_clear_points():
     try:
         done = clear_day_point(today)
     except sqlite3.Error as e:
-        raise HTTPException(400, f"Database error: {e}")
+        raise HTTPException(400, he_error(e))
     if not done and had:
-        raise HTTPException(500, f"The points of {today} could not be removed.")
-    detail = (f"Step 2 done: {had} old point(s) of {today} were removed." if done
-              else f"Step 2 done: {today} had no points, so there was nothing to remove.")
+        raise HTTPException(500, f"לא ניתן היה למחוק את שיוכי הנהגים של {he_day(today)}.")
+    detail = (f"שלב 2 הושלם: נמחקו {had} שיוכי נהגים ישנים של {he_day(today)}." if done
+              else f"שלב 2 הושלם: ל{he_day(today)} לא היו שיוכי נהגים, אין מה למחוק.")
     return {"detail": detail, "removed": had}
 
 
@@ -491,15 +624,15 @@ def api_line_insert_points(body: PointsBatch):
     (the rows before it stay saved) and insert_new_day_point crashes on an unknown driver id."""
     today = get_current_day()
     if _today_points(today):
-        raise HTTPException(409, f"{today} still has old points. Do step 2 (remove today's points) first.")
+        raise HTTPException(409, f"ל{he_day(today)} עדיין יש שיוכי נהגים ישנים. בצע קודם את שלב 2 (מחיקת השיוכים של היום).")
     numbers = [p.point for p in body.points]
     repeated = sorted({n for n in numbers if numbers.count(n) > 1})
     if repeated:
-        raise HTTPException(400, f"Each store can have only one driver. These stores appear more than once: {repeated}.")
+        raise HTTPException(400, f"לכל חנות יכול להיות נהג אחד בלבד. החנויות האלה מופיעות יותר מפעם אחת: {he_list(repeated)}.")
     known = {int(d["driver_id"]) for d in (get_drivers_name_ids() or [])}
     bad = sorted({p.driver_id for p in body.points if p.driver_id is not None and p.driver_id not in known})
     if bad:
-        raise HTTPException(404, f"These driver ids do not exist: {bad}. Check the drivers table below.")
+        raise HTTPException(404, f"מספרי הנהגים האלה לא קיימים: {he_list(bad)}. בדוק בטבלת הנהגים למטה.")
 
     line_stores = {int(n) for n in _line_or_404(today)["stores_numbers"]}
     # "No driver" rows are NOT saved as points: the table default is driver 5 'nobody', which does not exist in
@@ -509,21 +642,21 @@ def api_line_insert_points(body: PointsBatch):
     try:
         ok = insert_day_points_arr(with_driver)
     except Exception as e:
-        ok, why = False, f"{type(e).__name__}: {e}"
+        ok, why = False, he_error(e)
     else:
-        why = "a point could not be saved"
+        why = "אחד השיוכים לא נשמר"
     if not ok:
         clear_day_point(today)              # undo the rows that were saved before the failure -> back to step 3
-        raise HTTPException(500, f"The points were not saved ({why}). Nothing was kept - fix it and try step 3 again.")
+        raise HTTPException(500, f"השיוכים לא נשמרו ({why}). שום דבר לא נשמר - תקן ונסה שוב את שלב 3.")
 
     warnings = []
     not_in_line = sorted(set(numbers) - line_stores)
     no_point = sorted(line_stores - set(numbers))
     if not_in_line:
-        warnings.append(f"These points are not in today's line: {not_in_line}.")
+        warnings.append(f"החנויות האלה לא נמצאות בקו של היום: {he_list(not_in_line)}.")
     if no_point:
-        warnings.append(f"These stores of today's line have no driver today: {no_point}.")
-    return {"detail": f"Step 3 done: {len(numbers)} store(s) got a driver for {today}.",
+        warnings.append(f"לחנויות האלה בקו של היום אין נהג היום: {he_list(no_point)}.")
+    return {"detail": f"שלב 3 הושלם: {len(numbers)} חנויות קיבלו נהג ל{he_day(today)}.",
             "warnings": warnings, "points": _today_points(today)}
 
 
@@ -536,7 +669,7 @@ def api_merged(only_empty: bool = False):
     try:
         df = merged_output_tables()
     except Exception as e:
-        raise HTTPException(500, f"{type(e).__name__}: {e}")
+        raise HTTPException(500, f"לא ניתן היה לטעון את הטבלה. {he_error(e)}")
     if df is None or df.empty:
         return {"rows": []}
     if only_empty:
@@ -548,7 +681,7 @@ def api_merged(only_empty: bool = False):
 
 def _no(x: dict, key: str = "output_number") -> int:
     if key not in x:
-        raise HTTPException(400, f"'{key}' is required.")
+        raise HTTPException(400, f"חובה למלא: {HE_FIELD.get(key, key)}.")
     return int(x.pop(key))
 
 
@@ -572,11 +705,10 @@ def _patch_two(x: dict):
     driver_id = x.get("driver_id")
     note = str(x.get("note") or "").strip() or None
     if driver_id is None and note is None:
-        raise HTTPException(400, "Fill 'driver_id', 'note' or both - nothing to change.")
+        raise HTTPException(400, "מלא מספר נהג, הערה או את שניהם - אין מה לשנות.")
 
     def _why(e: Exception) -> str:
-        d = e.detail if isinstance(e, HTTPException) else f"{type(e).__name__}: {e}"
-        return str(d)
+        return he_error(e)
 
     # 1) try output_data_two first
     try:
@@ -596,9 +728,9 @@ def _patch_two(x: dict):
     except Exception as e2:
         second = _why(e2)
 
-    raise HTTPException(400, f"Store {number} was not updated. "
-                             f"1) patch_output_two_data (output_data_two) failed: {first} "
-                             f"2) patch_output_data (output_data) failed: {second}")
+    raise HTTPException(400, f"חנות {number} לא עודכנה. "
+                             f"בטבלת החנויות בלי נהג: {first} "
+                             f"בטבלה הראשית של היום: {second}")
 
 
 def _patch_line(x: dict):
@@ -612,14 +744,14 @@ def _update_day(x: dict):
     day, number = str(x["day"]).strip().lower(), int(x["store_number"])
     line = get_distribution_line(day)
     if line is None:
-        raise HTTPException(404, f"Day '{day}' not found.")
+        raise HTTPException(404, f"{he_day(day)} לא נמצא.")
     if get_store(number) is None:
-        raise HTTPException(404, f"Store {number} does not exist. Create it first with insert_store.")
+        raise HTTPException(404, f"חנות {number} לא קיימת. הוסף אותה קודם בפעולה 'הוספת חנות חדשה'.")
     if number in line["stores_numbers"]:
-        raise HTTPException(409, f"Store {number} is already in {day}.")
+        raise HTTPException(409, f"חנות {number} כבר נמצאת ב{he_day(day)}.")
     if not update_delivery_day(day, number):
-        raise HTTPException(409, f"Store {number} could not be added to {day}.")
-    return {"status": "Success", "day": day,
+        raise HTTPException(409, f"לא ניתן היה להוסיף את חנות {number} ל{he_day(day)}.")
+    return {"status": f"חנות {number} נוספה ל{he_day(day)} בהצלחה", "day": day,
             "stores_numbers": ", ".join(str(n) for n in get_distribution_line(day)["stores_numbers"])}
 
 
@@ -630,10 +762,10 @@ def _update_point(x: dict):
     try:
         res = dal_update_day_point(p.d_id, p.day, p.point)
     except sqlite3.IntegrityError:
-        raise HTTPException(404, f"Driver id {p.d_id} not found.")
+        raise HTTPException(404, f"נהג מספר {p.d_id} לא נמצא.")
     if not res:
-        raise HTTPException(404, f"Point {p.point} not found for {p.day}.")
-    return {"status": "Success, Driver_id & Driver_name", "Updated distribution point": res}
+        raise HTTPException(404, f"לחנות {p.point} אין נהג משויך ב{he_day(p.day)}.")
+    return {"status": f"הנהג של חנות {p.point} ב{he_day(p.day)} עודכן בהצלחה", "Updated distribution point": res}
 
 
 # ----- the functions (parameters list + caller), shared between tabs -----
@@ -731,7 +863,7 @@ def _run(fn, body):
     except HTTPException as e:
         return JSONResponse({"ok": False, "detail": e.detail}, status_code=e.status_code)
     except Exception as e:  # validation, bad JSON keys, sqlite, ...
-        return JSONResponse({"ok": False, "detail": f"{type(e).__name__}: {e}"}, status_code=400)
+        return JSONResponse({"ok": False, "detail": he_error(e)}, status_code=400)
 
 
 def _specs(group: dict):
@@ -747,7 +879,7 @@ def manage_registry():
 def manage_registry_tab(tab: str):
     group = GROUPS.get(tab)
     if group is None:
-        raise HTTPException(404, "Unknown tab.")
+        raise HTTPException(404, "לשונית לא מוכרת.")
     return _specs(group)
 
 
@@ -757,7 +889,7 @@ def manage_call(router: str, func: str, body: dict = Body(default={})):
         router = router[:-3]
     spec = next((g[router][func] for g in GROUPS.values() if func in g.get(router, {})), None)
     if spec is None:
-        raise HTTPException(404, "Unknown router/function.")
+        raise HTTPException(404, "פעולה לא מוכרת.")
     return _run(spec[1], body)
 
 
