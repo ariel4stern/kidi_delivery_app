@@ -52,7 +52,7 @@ async function loadDrivers(){                       /* get_drivers_name_ids -> l
     const h=table(d.map(x=>({driver_name:x.driver_name,driver_id:x.driver_id})));els.forEach(e=>e.innerHTML=h)}
   catch(e){els.forEach(x=>x.textContent=e.message)}}
 
-/* ---------- parameter forms (tab 3, 4, 5): list of parameters + one input cell beside each ---------- */
+/* ---------- parameter forms (tabs 3, 4 and 5): list of actions and their input fields ---------- */
 const TYPE={int:'whole number',float:'number',str:'text',int_list:'numbers, with commas between them',str_list:'words, with commas between them',select:'choose one'};
 /* plain-English names for the routers, functions and parameters (the technical name is shown small under the list) */
 const LABEL={a_router_store:'Stores',b_router_delivery:'Delivery days',c_router_drivers:'Drivers',d_router_points:'Store drivers per day (points)',
@@ -104,19 +104,25 @@ function bindRunner(o){                              /* o: paramsEl, btn, msg, o
       refreshViews()}
     catch(e){say(o.msg,e.message,false);if(o.out)o.out.innerHTML=''}};
   return draw}
-async function initForms(){                          /* every .fnForm box (tab 3, 4, 5) */
+async function initForms(){                          /* every .fnForm box (tabs 3, 4 and 5) */
   for(const box of $$('.fnForm')){
-    const R=await api('/api/manage/registry/'+box.dataset.tab),hide=box.dataset.hide||'';
-    const rs=$('.rSel',box),fs=$('.fSel',box);
-    const fill=()=>{if(rs)fs.innerHTML=Object.keys(R[rs.value]).filter(f=>f!==hide).map(f=>`<option value="${f}">${esc(lab(f))}</option>`).join('')};
-    if(rs)rs.innerHTML=Object.keys(R).map(k=>`<option value="${k}">${esc(lab(k))}</option>`).join('');
-    else fs.innerHTML=Object.entries(R).flatMap(([r,fn])=>Object.keys(fn).map(f=>`<option value="${r}|${f}">${esc(lab(f))}</option>`)).join('');
-    const get=()=>{let r,f;if(rs){r=rs.value;f=fs.value}else[r,f]=fs.value.split('|');return{router:r,func:f,specs:R[r][f]}};
-    const tech=document.createElement('p');tech.className='tech';$('.row',box).after(tech);   /* technical name, small */
-    const draw0=bindRunner({paramsEl:$('.pArea',box),btn:$('.runBtn',box),msg:$('.runMsg',box),out:$('.runOut',box),get});
-    const draw=()=>{const g=get();tech.textContent='Technical name: '+g.router+'.py -> '+g.func+'()';draw0()};
-    if(rs)rs.onchange=()=>{fill();draw()};
-    fs.onchange=draw;fill();draw()}}
+    try{
+      const R=await api('/api/manage/registry/'+box.dataset.tab),hide=box.dataset.hide||'';
+      const rs=$('.rSel',box),fs=$('.fSel',box),params=$('.pArea',box),button=$('.runBtn',box),msg=$('.runMsg',box);
+      if(!fs||!params||!button||!msg)throw new Error('The tool form is missing required fields.');
+      const fill=()=>{if(rs)fs.innerHTML=Object.keys(R[rs.value]).filter(f=>f!==hide).map(f=>`<option value="${f}">${esc(lab(f))}</option>`).join('')};
+      if(rs)rs.innerHTML=Object.keys(R).map(k=>`<option value="${k}">${esc(lab(k))}</option>`).join('');
+      else fs.innerHTML=Object.entries(R).flatMap(([r,fn])=>Object.keys(fn).map(f=>`<option value="${r}|${f}">${esc(lab(f))}</option>`)).join('');
+      const get=()=>{let r,f;if(rs){r=rs.value;f=fs.value}else[r,f]=fs.value.split('|');return{router:r,func:f,specs:R[r][f]}};
+      const tech=document.createElement('p');tech.className='tech';$('.row',box).after(tech);   /* technical name, small */
+      const draw0=bindRunner({paramsEl:params,btn:button,msg,out:$('.runOut',box),get});
+      const draw=()=>{const g=get();tech.textContent='Technical name: '+g.router+'.py -> '+g.func+'()';draw0()};
+      if(rs)rs.onchange=()=>{fill();draw()};
+      fs.onchange=draw;fill();draw()
+    }catch(e){const msg=$('.runMsg',box);if(msg)say(msg,'Could not load tool actions: '+e.message,false)}
+  }
+}
+
 async function initPatch2(){                         /* unique function: patch_output_two_data */
   const open=$('#p2Open');if(!open)return;
   const specs=(await api('/api/manage/registry/tab3')).eb_router_output_table_two.patch_output_two_data,pop=$('#p2Pop');
@@ -203,20 +209,22 @@ const TOOLS=['tab4','tab5','tab6'];
 function tools(){
   const pick=$('#tools');if(!pick)return;
   const show=(id,scroll=true)=>{                     /* id = a tool to open, null = back to the list */
+    if(id&&!TOOLS.includes(id))return;
     $$('section.tool').forEach(s=>s.hidden=s.id!==id);pick.hidden=!!id;
     if(id==='tab6')line6Load();
-    if(scroll)(id?$('#'+id):pick).scrollIntoView({block:'start'})};
+    const target=id?$('#'+id):pick;
+    if(scroll&&target)target.scrollIntoView({block:'start'})};
   const go=id=>{history.replaceState(null,'','#'+(id||'tools'));show(id)};
-  $$('[data-open]',pick).forEach(b=>b.onclick=()=>go(b.dataset.open));
-  $$('.backBtn').forEach(b=>b.onclick=()=>go(null));
+  $$('[data-open]',pick).forEach(button=>button.onclick=()=>go(button.dataset.open));
+  $$('.backBtn').forEach(button=>button.onclick=()=>go(null));
   const fromHash=()=>{const h=location.hash.slice(1);if(TOOLS.includes(h))show(h);else if(h==='tools')show(null)};
   addEventListener('hashchange',fromHash);fromHash()}
 
-/* ---------- tab 6: change today's delivery line (3 steps in order + optional rebuild) ---------- */
+/* ---------- tab 6: change today's delivery line (3 steps in order) ---------- */
 const L6={stores:[],old:{}};                         /* old = point -> driver_id before step 2 (to pre-select in step 3) */
 const l6=n=>$('#l6s'+n),l6msg=n=>$('.msg',l6(n));
 function l6step(open){                               /* open = the step that may be used now; steps before it are done */
-  [1,2,3,4].forEach(n=>{const f=l6(n);if(!f)return;f.disabled=n>open&&!(n===1);f.classList.toggle('done',n<open)})}
+  [1,2,3].forEach(n=>{const f=l6(n);if(!f)return;f.disabled=n>open&&!(n===1);f.classList.toggle('done',n<open)})}
 async function line6Load(){
   if(!$('#tab6'))return;
   try{const d=await api('/api/line/today');
@@ -252,16 +260,12 @@ function line6(){
       const r=await api('/api/line/insert_points',{points});
       say(m,r.detail+(r.warnings.length?' שים לב: '+r.warnings.join(' '):''),true);L6.old={};await line6Load();l6step(4);refreshViews()}
     catch(e){say(m,e.message,false)}};
-  $('#l6Rebuild').onclick=async()=>{const m=l6msg(4);
-    if(!confirm('ליצור רשימת ספירה חדשה מהקו של היום? הספירה שכבר הוזנה היום תימחק.'))return;
-    try{const r=await api('/api/maintenance/refresh_both',{});say(m,'בוצע: '+r.detail,true);
-      locked=false;const c=$('#cntMsg');if(c)c.hidden=true;await loadRows();refreshViews();l6step(5)}
-    catch(e){say(m,e.message,false)}};
   l6step(1)}
 
 document.addEventListener('DOMContentLoaded',()=>{
-  sky();toolbar();$('#btnFinish')&&($('#btnFinish').onclick=finish);
+  tools();sky();toolbar();$('#btnFinish')&&($('#btnFinish').onclick=finish);
   $('#btnDl')&&($('#btnDl').onclick=download);$('#btnRef')&&($('#btnRef').onclick=loadOut);
   loadRows().catch(()=>{});loadOut();loadDrivers();loadMerged();
-  line6();tools();
-  initForms().catch(e=>console.error(e));initPatch2().catch(e=>console.error(e))});
+  line6();
+  initForms().catch(e=>console.error(e));
+  initPatch2().catch(e=>console.error(e))});

@@ -270,9 +270,9 @@ def export_excel():
              A1:B1 "תאריך: today" | C1 "מועד קבלת סחורה בחנות:" | D1:E1 tomorrow's date with its Hebrew
              day name on the line UNDER it | F1 (above 'הערה') the reminder.
     row 2  : the headers
-    rows 3+: the stores, grouped by driver. After every driver one summary row
-             ('סה"כ לנהג:' under 'שם חנות', the cartoons sum under 'כמות קרטונים',
-             the bags sum under 'כמות שקים') and then one empty row as a space."""
+    rows 3+: stores grouped by driver, with repeated driver/store rows combined. After every driver
+             one summary row ('סה"כ לנהג:' under 'שם חנות') and one empty row; the final row contains
+             the overall cartoons and bags totals."""
     from datetime import date, timedelta
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font
@@ -296,6 +296,27 @@ def export_excel():
                                .fillna('').astype(str).str.replace('_', ' ', regex=False))
 
     dataframe['driver_name'] = dataframe['driver_name'].replace('', NO_DRIVER)
+    def sum_values(values):
+        return pd.to_numeric(values, errors='coerce').fillna(0).sum()
+
+    def combine_notes(values):
+        notes = []
+        for value in values:
+            if value is None or pd.isna(value):
+                continue
+            note = str(value).strip()
+            if note and note not in notes:
+                notes.append(note)
+        return '; '.join(notes)
+
+    dataframe = dataframe.groupby(['driver_name', 'store_number'], sort=False, as_index=False,
+                                  dropna=False).agg(
+        store_name=('store_name', 'first'),
+        cartoons_count=('cartoons_count', sum_values),
+        bags_count=('bags_count', sum_values),
+        store_count=('store_count', sum_values),
+        note=('note', combine_notes)
+    )
     dataframe['_no_driver'] = dataframe['driver_name'] == NO_DRIVER          # stores without a driver go last
     dataframe['_sort_count'] = pd.to_numeric(dataframe['store_count'], errors='coerce')
     dataframe = dataframe.sort_values(by=['_no_driver', 'driver_name', '_sort_count'], kind='stable',
@@ -328,7 +349,7 @@ def export_excel():
         (1, 2, f"תאריך: {today.strftime('%d/%m/%Y')}", free_text),
         (3, 3, 'מועד קבלת סחורה בחנות:', free_text),
         (4, 5, f"{tomorrow.strftime('%d/%m/%Y')}\n{HEBREW_DAYS[tomorrow.weekday()]}", centered),  # day name UNDER the date
-        (note_col, note_col, '(בימים:  א,ב,ג) !!! איסוף קופות', free_text),
+        (note_col, note_col, 'איסוף קופות!!! (בימים:   א,ב,ג)', free_text),
     ]
     for first, last, text, align in blocks:
         if last > first:
@@ -369,6 +390,16 @@ def export_excel():
                     value=sum(number(v) for v in group['cartoons_count']) + sum(number(v) for v in group['bags_count']))
         c.font, c.number_format = bold, '"סה״כ: "0'
         row += 2                                 # summary row + one empty row before the next driver
+
+    # ---- overall totals after the empty row following the final driver
+    ws.cell(row=row, column=headers.index('שם חנות') + 1, value='סה"כ כללי:').font = bold
+    for key, label in (('cartoons_count', 'סה"כ קרטונים: '), ('bags_count', 'סה"כ שקים: ')):
+        c = ws.cell(row=row, column=headers.index(columns[key]) + 1,
+                    value=sum(number(v) for v in dataframe[key]))
+        c.font, c.number_format = Font(bold=True, size=22), f'"{label}"0'
+    ws.cell(row=row, column=headers.index('שם חנות') + 1).font = Font(bold=True, size=22)
+    ws.row_dimensions[row].height = (ws.sheet_format.defaultRowHeight or 15) * 2
+    row += 1
 
     # ---- readable widths (column F = 'הערה' is wide enough for the big reminder)
     widths = {1: 12, 2: 22, 3: 18, 4: 16, 5: 16, 6: 40}

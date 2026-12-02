@@ -699,8 +699,9 @@ def P(name, typ="str", required=True, hint="", options=None):
 # ----- special callers -----
 def _patch_two(x: dict):
     """Change the driver and/or the note of a store row (output_count is always None).
-    Tries patch_output_two_data (output_data_two) first; if that fails, patch_output_data (output_data);
-    if both fail, the error carries the reason from each. A field left empty is sent as None (kept)."""
+    Tries patch_output_two_data (output_data_two) first; if it does not return the selected store row,
+    tries patch_output_data (output_data). If both fail, the error carries the reason from each.
+    A field left empty is sent as None (kept)."""
     number = _no(x)
     driver_id = x.get("driver_id")
     note = str(x.get("note") or "").strip() or None
@@ -710,21 +711,29 @@ def _patch_two(x: dict):
     def _why(e: Exception) -> str:
         return he_error(e)
 
+    def _is_updated_store(result: dict) -> bool:
+        updated_row = result.get("updated_row") if isinstance(result, dict) else None
+        return isinstance(updated_row, dict) and updated_row.get("store_number") == number
+
     # 1) try output_data_two first
     try:
         res = r_out2.patch_output_two_data(number, r_out2.PatchOutputDataTwo(output_count=None,
                                                                           driver_id=driver_id,
                                                                           note=note))
-        return {**res, "updated_in": "output_data_two"}
+        if _is_updated_store(res):
+            return {**res, "updated_in": "output_data_two"}
+        first = f"לא התקבל עדכון תקין עבור חנות {number}."
     except Exception as e1:
         first = _why(e1)
 
-    # 2) it failed -> try output_data
+    # 2) it failed or returned something other than the selected store -> try output_data
     try:
         res = r_out.patch_output_data(number, r_out.PatchOutputData(output_count=None,
                                                                     driver_id=driver_id,
                                                                     note=note))
-        return {**res, "updated_in": "output_data"}
+        if _is_updated_store(res):
+            return {**res, "updated_in": "output_data"}
+        second = f"לא התקבל עדכון תקין עבור חנות {number}."
     except Exception as e2:
         second = _why(e2)
 

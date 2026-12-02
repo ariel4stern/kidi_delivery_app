@@ -132,11 +132,13 @@ def patch_output_row(store_number,store_count,driver_id,note='') -> int | Dict[s
     query = '''
     UPDATE output_data SET'''
     parameters = []
+    changed_values = []
 
 
     if store_count is not None:
         query = query + ' store_count = ?,'
         parameters.append(store_count)
+        changed_values.append(('store_count', store_count))
 
     if driver_id is not None:
         query = query + ' driver_id = ?,'
@@ -151,15 +153,19 @@ def patch_output_row(store_number,store_count,driver_id,note='') -> int | Dict[s
             driver_name = str(cursor[0])
             query = query + ' driver_name = ?,'
             parameters.append(driver_name)
+        changed_values.extend((('driver_id', driver_id), ('driver_name', driver_name)))
 
     if note is not None:
         query = query + ' note = ?,'
         parameters.append(note)
+        changed_values.append(('note', note))
 
 
 
     query = query.rstrip(', ') + ' WHERE store_number = ?'
     parameters.append(int(store_number))
+    query += ' AND (' + ' OR '.join(f'{column} IS NOT ?' for column, _ in changed_values) + ')'
+    parameters.extend(value for _, value in changed_values)
 
     with get_connection() as conn:
         cursor = conn.execute(query, parameters)
